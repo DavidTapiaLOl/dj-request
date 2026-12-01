@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using DjRequests.Api.Entities;
 using DjRequests.Api.Modules.Accounts.Dtos;
@@ -281,6 +282,204 @@ public class AdminDjStateEndpointsTests : IAsyncLifetime
 
     private static void AssertNoStore(HttpResponseMessage response) =>
         Assert.True(response.Headers.CacheControl?.NoStore, "Falta Cache-Control: no-store.");
+
+    private async Task CreateAdminAsync(WebAppFactory factory)
+    {
+        using var scope = factory.Services.CreateScope();
+        var provisioning = scope.ServiceProvider.GetRequiredService<AdminProvisioningService>();
+        await provisioning.ProvisionAsync("Admin Estado", AdminEmail, AdminPassword);
+    }
+
+    private async Task<string> LoginAdminAsync(HttpClient client)
+    {
+        using var response = await client.PostAsJsonAsync(
+            "/api/admin/auth/login",
+            new AdminLoginRequest(AdminEmail, AdminPassword));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertNoStore(response);
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("accessToken").GetString()!;
+    }
+
+    private async Task<Guid> CreateDjDirectAsync(WebAppFactory factory, string email, string artistName)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<DjAccount>>();
+        var now = ((FakeTimeProvider)factory.Services.GetRequiredService<TimeProvider>()).GetUtcNow();
+        var dj = new DjAccount
+        {
+            Id = Guid.NewGuid(),
+            UserName = email,
+            Email = email,
+            NormalizedEmail = email.ToUpperInvariant(),
+            NormalizedUserName = email.ToUpperInvariant(),
+            Estado = "activo",
+            NombreArtistico = artistName,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        var result = await userManager.CreateAsync(dj, DjPassword);
+        Assert.True(result.Succeeded, string.Join("; ", result.Errors.Select(e => e.Description)));
+        return dj.Id;
+    }
+
+    private async Task<TokenResponse> LoginDjAsync(HttpClient client, string email)
+    {
+        using var response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, DjPassword));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var tokens = await response.Content.ReadFromJsonAsync<TokenResponse>();
+        Assert.NotNull(tokens);
+        return tokens;
+    }
+
+    private static HttpClient CreateClientWithBearer(WebAppFactory factory, string accessToken)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        return client;
+    }
+
+    private async Task<RoomResponse> CreateRoomAsync(
+        WebAppFactory factory,
+        HttpClient client,
+        string djAccessToken,
+        DateTimeOffset endsAt)
+    {
+        using var authenticatedClient = CreateClientWithBearer(factory, djAccessToken);
+        var now = ((FakeTimeProvider)factory.Services.GetRequiredService<TimeProvider>()).GetUtcNow();
+
+        using var response = await authenticatedClient.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest(
+                "Sala Estado",
+                now.AddMinutes(1).ToString("O"),
+                endsAt.ToString("O"),
+                null));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var room = await response.Content.ReadFromJsonAsync<RoomResponse>();
+        Assert.NotNull(room);
+        return room;
+    }
+
+    private async Task<(HttpStatusCode Status, string? Token)> CreateGuestSessionAsync(HttpClient client, string code)
+    {
+        using var response = await client.PostAsJsonAsync(
+            "/api/guest-sessions",
+            new CreateGuestSessionRequest(code));
+
+        if (response.StatusCode != HttpStatusCode.Created)
+        {
+            return (response.StatusCode, null);
+        }
+
+        var body = await response.Content.ReadFromJsonAsync<GuestSessionResponse>();
+        Assert.NotNull(body);
+        Assert.NotNull(body.GuestToken);
+        return (response.StatusCode, body.GuestToken);
+    }
+
+    private async Task<HttpResponseMessage> PatchStateAsync(
+        HttpClient client,
+        Guid djId,
+        string? estado,
+        string? expectedEstado,
+        string? adminAccessToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Patch,
+            $"/api/admin/djs/{djId}/state")
+        {
+            Content = JsonContent.Create(new AdminDjStateRequest(estado, expectedEstado))
+        };
+
+        if (adminAccessToken is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminAccessToken);
+        }
+
+        return await client.SendAsync(request);
+    }
+
+    private async Task<HttpResponseMessage> GetGuestRoomAsync(HttpClient client, Guid roomId, string guestToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/guest/rooms/{roomId}");
+        request.Headers.Add("X-Guest-Token", guestToken);
+        return await client.SendAsync(request);
+    }
+
+    private async Task<DjAccount> ReadDjAsync(WebAppFactory factory, Guid djId)
+    {
+        await using var context = await factory.CreateDbContextAsync();
+        return await context.Users.AsNoTracking().SingleAsync(d => d.Id == djId);
+    }
+
+    private async Task<List<SesionInvitado>> ReadSessionsAsync(WebAppFactory factory, Guid djId)
+    {
+        await using var context = await factory.CreateDbContextAsync();
+        return await context.SesionesInvitado
+            .AsNoTracking()
+            .Where(s => context.Salas.Any(sala => sala.Id == s.SalaId && sala.DjId == djId))
+            .ToListAsync();
+    }
+
+    private async Task<int> CountUnrevokedSessionsAsync(WebAppFactory factory, Guid djId)
+    {
+        await using var context = await factory.CreateDbContextAsync();
+        return await context.SesionesInvitado
+            .AsNoTracking()
+            .CountAsync(s => s.RevokedAt == null
+                && context.Salas.Any(sala => sala.Id == s.SalaId && sala.DjId == djId));
+    }
+
+    private static (string Token, string Hash) MakeToken()
+    {
+        var bytes = RandomNumberGenerator.GetBytes(32);
+        var token = Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        return (token, hash);
+    }
+
+    private static async Task WaitForLockWaiterAsync(WebAppFactory factory, string queryPattern)
+    {
+        await using var context = await factory.CreateDbContextAsync();
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+
+        while (DateTime.UtcNow < deadline)
+        {
+            var waiters = await context.Database.SqlQueryRaw<LockWaiter>("""
+                SELECT pid AS "Pid", query AS "Query", wait_event_type AS "WaitEventType"
+                FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND pid <> pg_backend_pid()
+                  AND wait_event_type = 'Lock'
+                  AND query ILIKE {0}
+                """, queryPattern).ToListAsync();
+
+            if (waiters.Count > 0)
+            {
+                return;
+            }
+
+            await Task.Delay(25);
+        }
+
+        Assert.Fail("No se confirmó la espera del bloqueo en PostgreSQL.");
+    }
+
+    private sealed class LockWaiter
+    {
+        public int Pid { get; set; }
+
+        public string? Query { get; set; }
+
+        public string? WaitEventType { get; set; }
+    }
 
     [Fact]
     public async Task SetState_WithoutValidAdmin_ReturnsUnauthorizedOrForbiddenWithNoStore()
@@ -599,6 +798,118 @@ public class AdminDjStateEndpointsTests : IAsyncLifetime
         {
             using var guestRequest = await GetGuestRoomAsync(room.Id, guestToken);
             Assert.Equal(HttpStatusCode.Unauthorized, guestRequest.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task SetState_SuspendWaitsForGuestCreation_LeavesNoUnrevokedSession()
+    {
+        var factory = new WebAppFactory(_postgres) { EnableSuspensionPause = true };
+        await factory.InitializeAsync();
+
+        try
+        {
+            var fakeTime = (FakeTimeProvider)factory.Services.GetRequiredService<TimeProvider>();
+            fakeTime.UtcNow = ControlledNow;
+            var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+            await CreateAdminAsync(factory);
+            var adminToken = await LoginAdminAsync(client);
+            var djId = await CreateDjDirectAsync(factory, "pausa-suspension-dj@test.com", "DJ Pausa Suspension");
+            var djTokens = await LoginDjAsync(client, "pausa-suspension-dj@test.com");
+            var room = await CreateRoomAsync(factory, client, djTokens.AccessToken, fakeTime.GetUtcNow().AddHours(4));
+
+            var pause = factory.SuspensionPause!;
+            var suspendTask = PatchStateAsync(client, djId, "suspendido", "activo", adminToken);
+
+            await pause.Paused.WaitAsync(TimeSpan.FromSeconds(10));
+            var createTask = CreateGuestSessionAsync(client, room.Codigo);
+
+            await WaitForLockWaiterAsync(factory, "%salas%FOR UPDATE%");
+            pause.Resume();
+
+            using var suspend = await suspendTask;
+            var (createStatus, guestToken) = await createTask;
+
+            Assert.Equal(HttpStatusCode.OK, suspend.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, createStatus);
+            Assert.Null(guestToken);
+            Assert.Equal(0, await CountUnrevokedSessionsAsync(factory, djId));
+            Assert.Equal("suspendido", (await ReadDjAsync(factory, djId)).Estado);
+        }
+        finally
+        {
+            await factory.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task SetState_GuestCreationFirstThenSuspend_SessionStaysRevokedAfterReactivation()
+    {
+        var factory = new WebAppFactory(_postgres);
+        await factory.InitializeAsync();
+
+        try
+        {
+            var fakeTime = (FakeTimeProvider)factory.Services.GetRequiredService<TimeProvider>();
+            fakeTime.UtcNow = ControlledNow;
+            var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+            await CreateAdminAsync(factory);
+            var adminToken = await LoginAdminAsync(client);
+            var djId = await CreateDjDirectAsync(factory, "creacion-primero-dj@test.com", "DJ Creacion Primero");
+            var djTokens = await LoginDjAsync(client, "creacion-primero-dj@test.com");
+            var room = await CreateRoomAsync(factory, client, djTokens.AccessToken, fakeTime.GetUtcNow().AddHours(4));
+            var (guestToken, tokenHash) = MakeToken();
+
+            await using (var context = await factory.CreateDbContextAsync())
+            {
+                await using var transaction = await context.Database.BeginTransactionAsync();
+                var lockedRooms = await context.Salas
+                    .FromSqlRaw("SELECT * FROM salas WHERE id = {0} FOR UPDATE", room.Id)
+                    .ToListAsync();
+                Assert.Single(lockedRooms);
+
+                context.SesionesInvitado.Add(new SesionInvitado
+                {
+                    Id = Guid.NewGuid(),
+                    SalaId = room.Id,
+                    TokenHash = tokenHash,
+                    CreatedAt = fakeTime.GetUtcNow(),
+                    ExpiresAt = room.EndsAt,
+                    RevokedAt = null,
+                    UltimoEnvioAt = null
+                });
+                await context.SaveChangesAsync();
+
+                var suspendTask = PatchStateAsync(client, djId, "suspendido", "activo", adminToken);
+                await WaitForLockWaiterAsync(factory, "%dj_id%FOR UPDATE%");
+                await transaction.CommitAsync();
+
+                using var suspend = await suspendTask;
+                Assert.Equal(HttpStatusCode.OK, suspend.StatusCode);
+            }
+
+            var sessions = await ReadSessionsAsync(factory, djId);
+            var createdSession = Assert.Single(sessions, s => s.TokenHash == tokenHash);
+            Assert.NotNull(createdSession.RevokedAt);
+            Assert.Equal(fakeTime.GetUtcNow(), createdSession.RevokedAt.Value);
+            Assert.Equal(0, await CountUnrevokedSessionsAsync(factory, djId));
+
+            using var reactivate = await PatchStateAsync(client, djId, "activo", "suspendido", adminToken);
+            Assert.Equal(HttpStatusCode.OK, reactivate.StatusCode);
+
+            using var oldGuest = await GetGuestRoomAsync(client, room.Id, guestToken);
+            Assert.Equal(HttpStatusCode.Unauthorized, oldGuest.StatusCode);
+
+            var (newStatus, _) = await CreateGuestSessionAsync(client, room.Codigo);
+            Assert.Equal(HttpStatusCode.Created, newStatus);
+        }
+        finally
+        {
+            await factory.DisposeAsync();
         }
     }
 

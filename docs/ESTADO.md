@@ -1,5 +1,45 @@
 ﻿# DJ Requests — Estado de verificaciones posteriores (2026-11-25)
 
+# DJ Requests — Corrección de coordinación suspensión/sesiones de invitado (sobre b541836)
+
+## Alcance
+Corrección aplicada sobre `feat/admin-dj-status` en `b541836`, sin commit ni push. No se modificaron migraciones existentes, no se aplicó `AddAuditoriaAdmin` a `dj_requests`, no se usaron cuentas reales ni se detuvieron servidores. Build y pruebas con salida temporal `C:\Users\juand\AppData\Local\Temp\opencode\dj-requests-13c-fix\build`.
+
+## Corrección
+- `GuestEndpoints.CreateSessionAsync` ya no carga `Sala.Dj` mediante `Include` en la consulta con `FOR UPDATE`. Tras adquirir el bloqueo de sala y tomar `now`, consulta `djs.estado` por separado con `AsNoTracking`, sin entidades rastreadas ni navegación del JOIN.
+- La lectura del DJ ocurre después de la espera del bloqueo de sala, dentro de la misma transacción; si la suspensión confirmó mientras tanto, la creación devuelve 404 y no inserta sesión.
+- No se añadió `SELECT ... FROM djs ... FOR UPDATE` en la creación: eso invertiría el orden `DJ → salas` de `AdminDjService.SetStateAsync` y podría interbloquear.
+- `GuestSessionService.ValidateSessionAsync` mantiene su comprobación de `RevokedAt` antes que la de `sala.Dj.Estado`. La suspensión revoca todas las sesiones del DJ bajo bloqueo de sala, por lo que no debe quedar una sesión no revocada de un DJ suspendido. No se amplió el alcance a este flujo.
+
+## Secuencias concurrentes comprobadas
+1. **Suspensión primero**: la suspensión bloquea DJ y salas y se pausa en `UPDATE sesiones_invitado`, antes del commit, mediante `SuspensionPauseInterceptor`. La creación de sesión intenta bloquear la misma sala; su espera se confirma con `pg_stat_activity` (`wait_event_type = 'Lock'`), no con `sleep`. Al reanudar y confirmar la suspensión, la creación responde **404 exactamente** (no se acepta 201), no queda sesión no revocada y el DJ queda `suspendido`.
+2. **Creación primero**: una transacción directa bloquea la sala e inserta la sesión. La suspensión espera ese bloqueo (confirmado con `pg_stat_activity` sobre `dj_id ... FOR UPDATE`). Tras el commit de la sesión, la suspensión confirma y deja `revoked_at` no nulo. Al reactivar al DJ, el token de invitado antiguo sigue rechazado con 401 y una sesión nueva en sala elegible devuelve 201.
+3. Se conservan rollback por fallo de auditoría, aislamiento de salas, tokens DJ antiguos, no-op y conflicto de `expectedEstado`.
+
+## Archivos modificados
+- `backend/src/DjRequests.Api/Modules/Guests/Endpoints/GuestEndpoints.cs`: bloqueo de sala sin `Include` y lectura separada de `djs.estado` sin tracking.
+- `backend/tests/DjRequests.IntegrationTests/Fixtures/SuspensionPauseInterceptor.cs`: **nuevo**, pausa determinista antes del commit de suspensión.
+- `backend/tests/DjRequests.IntegrationTests/Fixtures/WebAppFactory.cs`: expone `EnableSuspensionPause` / `SuspensionPause`.
+- `backend/tests/DjRequests.IntegrationTests/Modules/Administration/AdminDjStateEndpointsTests.cs`: dos pruebas deterministas, helpers aislados por fábrica y verificación de waiters PostgreSQL.
+- `docs/ESTADO.md`: este registro.
+
+## Resultados reales (verificados con evidencia)
+
+| Comprobación | Resultado real |
+|---|---|
+| Build con salida temporal | `dotnet build backend\DjRequests.slnx --nologo -p:BaseOutputPath=...\dj-requests-13c-fix\build\` → correcto, 0 errores; 2 avisos preexistentes de licencia `SixLabors.ImageSharp 4.1.3` y `CS0618` en `DatabaseFixture.cs`. |
+| Pruebas afectadas | `AdminDjStateEndpointsTests\|GuestEndpointsTests` → **54/54 correctas**, 0 fallidas, 0 omitidas, 29 s. |
+| Suite completa | `dotnet test backend\DjRequests.slnx --nologo --no-build -p:BaseOutputPath=...\dj-requests-13c-fix\build\` → **404/404 correctas**, 0 fallidas, 0 omitidas, 2 m 28 s. |
+| `git diff --check` | Sin errores; solo avisos de normalización LF→CRLF en archivos modificados. |
+| Git | Sin commit ni push. |
+
+## Pendientes
+- Verificación manual del usuario sobre el endpoint y la secuencia concurrente.
+- Revisar/aplicar `AddAuditoriaAdmin` y decidir la retención de `auditoria_admin` cuando el usuario lo autorice.
+- Las secciones históricas siguientes describen estados anteriores, no el estado final de esta corrección.
+
+---
+
 # DJ Requests — Tarea 13C: suspensión y reactivación administrativa de DJs
 
 ## Alcance ejecutado

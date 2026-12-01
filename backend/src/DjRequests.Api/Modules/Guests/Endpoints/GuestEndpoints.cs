@@ -210,12 +210,28 @@ public static class GuestEndpoints
 
         var lockedSala = await context.Salas
             .FromSqlRaw("SELECT * FROM salas WHERE id = {0} FOR UPDATE", salaIdOnly)
-            .Include(s => s.Dj)
             .SingleOrDefaultAsync(cancellationToken);
 
         var now = timeProvider.GetUtcNow();
 
-        if (lockedSala is null || lockedSala.Dj is null || lockedSala.PurgeAt <= now || lockedSala.Dj.Estado != "activo")
+        if (lockedSala is null)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            var problem = Results.Problem(
+                detail: "Sala no encontrada.",
+                statusCode: StatusCodes.Status404NotFound,
+                title: "Sala no encontrada",
+                type: "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5");
+            return NoStoreResults.AddNoStore(problem);
+        }
+
+        var djEstado = await context.Users
+            .AsNoTracking()
+            .Where(d => d.Id == lockedSala.DjId)
+            .Select(d => d.Estado)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (djEstado != "activo" || lockedSala.PurgeAt <= now)
         {
             await transaction.RollbackAsync(cancellationToken);
             var problem = Results.Problem(

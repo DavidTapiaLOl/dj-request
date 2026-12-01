@@ -39,6 +39,10 @@ public class WebAppFactory : WebApplicationFactory<Program>
 
     public SesionInvitadoLockPauseInterceptor? SesionLockPause { get; private set; }
 
+    public bool EnableSuspensionPause { get; set; }
+
+    public SuspensionPauseInterceptor? SuspensionPause { get; private set; }
+
     public IGuestTokenGenerator? CustomGuestTokenGenerator { get; set; }
 
     public WebAppFactory(
@@ -108,6 +112,13 @@ public class WebAppFactory : WebApplicationFactory<Program>
             SesionLockPause = sesionLockPause;
         }
 
+        SuspensionPauseInterceptor? suspensionPause = null;
+        if (EnableSuspensionPause)
+        {
+            suspensionPause = new SuspensionPauseInterceptor();
+            SuspensionPause = suspensionPause;
+        }
+
         var customGenerator = CustomCodeGenerator;
         var customGuestGenerator = CustomGuestTokenGenerator;
 
@@ -148,6 +159,10 @@ public class WebAppFactory : WebApplicationFactory<Program>
                 if (sesionLockPause is not null)
                 {
                     options.AddInterceptors(sesionLockPause);
+                }
+                if (suspensionPause is not null)
+                {
+                    options.AddInterceptors(suspensionPause);
                 }
             });
         });
