@@ -1,4 +1,35 @@
-﻿# DJ Requests — Estado de verificaciones posteriores (2026-11-25)
+﻿# DJ Requests - Corrección visual de campos móviles (2026-11-30)
+
+## Alcance ejecutado
+Corrección limitada a la presentación de los campos compartidos de `mobile/` y a documentación pertinente, sobre la rama `feat/admin-desktop`, sin commit ni push. No se modificaron backend, autenticación, contratos, lógica o formato de fechas, `web/`, `desktop/`, dependencias ni configuración LAN. Se conservaron todos los cambios pendientes y no se detuvo el servidor Expo existente.
+
+## Cambios
+- `mobile/src/components/AppTextField.tsx`: el shell redondeado recorta únicamente el input y su fondo de autofill; el input comparte el radio del control. Cuando existe toggle de contraseña, el input no redondea su lado derecho para formar una sola superficie continua con el botón del ojo. Etiquetas, ayuda y errores permanecen fuera del recorte; alturas, padding, colores y estados no cambiaron.
+- `mobile/src/components/DateTimeField/DateTimeField.web.tsx`: el `datetime-local` mantiene el selector nativo y recibe alineación izquierda mediante una clase propia y reglas acotadas para `::-webkit-date-and-time-value` y `::-webkit-datetime-edit`. Se conservaron etiquetas interiores, conversión de valores, `step`, validación y formato enviados por la pantalla.
+- `DateTimeField.native.tsx` no requirió cambios: el valor ya se presenta a la izquierda y conserva el selector nativo implementado.
+- `docs/DESIGN_SYSTEM.md`: reglas de recorte de superficies y aislamiento de ajustes específicos de navegador.
+
+## Verificación ejecutada
+
+| Comprobación | Resultado real |
+|---|---|
+| TypeScript | `npm run typecheck` correcto, sin errores. |
+| Lint de código fuente | `npx eslint app src --ext .ts,.tsx` correcto, sin errores ni avisos. `npm run lint` no es una comprobación válida mientras exista `mobile/dist/`: Expo analizó el bundle Metro generado y reportó 1841 errores y 3510 avisos sobre símbolos como `__d`; no corresponden al código fuente. |
+| Export web | `npx expo export --platform web` correcto; bundle web de 2.66 MB generado en `mobile/dist/`. |
+| Edge/Chromium | Inspección en Microsoft Edge 158.0.4370.45 sobre el servidor Expo existente: Login a 320, 390 y 1280 px; Registro a 390 px; Crear sala y Editar perfil a 320 y 390 px. En todos los anchos medidos, `scrollWidth === innerWidth`. |
+| Campos compartidos | Autofill real de Edge conservó fondo oscuro y esquinas de 12 px; contraseña y único botón del ojo formaron una superficie continua; foco mostró `primary`; errores mostraron mensajes y `danger`; el toggle cambió `password` → `text` → `password`. El multilinea de perfil conservó radio de 12 px y recorte del shell. |
+| Fecha/hora web | Los dos valores seleccionados quedaron alineados a la izquierda, con etiquetas "Inicio del evento" y "Fin del evento", clase acotada y regla WebKit presente; se mantuvieron `type="datetime-local"` y el icono del selector. No hubo desbordamiento a 320 o 390 px. |
+
+Las pantallas autenticadas se inspeccionaron con respuestas API simuladas dentro del navegador, sin crear cuentas ni enviar datos al backend. Las capturas quedaron en `C:\Users\juand\AppData\Local\Temp\opencode\dj-mobile-*-cdp-*.png`.
+
+## Pendientes
+- Verificación en Safari sobre un iPhone real de las esquinas de autofill y `::-webkit-date-and-time-value`; la emulación de tamaño en Chromium no acredita WebKit/iOS.
+- Apertura y selección manual del calendario/hora en dispositivo real. El control nativo y sus eventos se conservaron, pero un navegador headless no acredita la interfaz del picker.
+- Revisión nativa real en Android/iOS; no se modificó la variante nativa.
+
+---
+
+# DJ Requests — Estado de verificaciones posteriores (2026-11-25)
 
 # DJ Requests — Corrección de coordinación suspensión/sesiones de invitado (sobre b541836)
 

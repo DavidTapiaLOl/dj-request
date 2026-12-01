@@ -50,8 +50,8 @@ Apariencia y estados para cada componente. Estados: normal, presionado, foco, de
 - **Botón primario**: fondo `primary`, texto claro; presionado `primaryPressed`; deshabilitado atenuado y no interactivo.
 - **Botón secundario**: fondo `surfaceRaised`, borde `border`, texto `textPrimary`.
 - **Botón destructivo**: texto o acento `danger`; siempre con confirmación previa.
-- **Campo de texto**: etiqueta permanente (no solo placeholder), texto de ayuda opcional, estado de error con mensaje. Fondo `surfaceRaised`, borde `border`, foco `primary`.
-- **Selector de fecha/hora**: hereda la apariencia de campo de texto; conserva el contrato funcional de selección y apertura.
+- **Campo de texto**: etiqueta permanente (no solo placeholder), texto de ayuda opcional, estado de error con mensaje. Fondo `surfaceRaised`, borde `border`, foco `primary`. La superficie redondeada recorta únicamente el input y sus fondos de autofill; etiquetas, ayuda, errores y controles externos quedan fuera del recorte.
+- **Selector de fecha/hora**: hereda la apariencia de campo de texto; conserva el contrato funcional de selección y apertura. En web, los ajustes para los valores internos de WebKit se limitan a una clase del componente y nunca sustituyen el selector nativo.
 - **Tarjeta de sala**: fondo `surface`, radio 16, título (nombre), metadatos auxiliares (`textSecondary`), etiqueta de estado, área táctil completa que abre el detalle.
 - **Etiqueta de estado** (siempre con texto visible, nunca solo color):
   - Abierta: fondo oscuro + acento `success`.
@@ -105,6 +105,7 @@ Estado actual: `mobile/` existe; `web/` ya tiene la primera versión de la web d
 
 - Centralizar tokens en el tema de cada frontend (theme de React Native; variables CSS/tema en Angular); no repetir literales de color repartidos por pantallas.
 - Reutilizar componentes existentes antes de crear uno nuevo.
+- Limitar los selectores específicos de navegador a una clase del componente; no aplicar reglas globales a todos los inputs para resolver una diferencia de motor.
 - Compartir nombres y significado de tokens entre plataformas; **no** exige código compartido entre React Native y Angular.
 - Iconos compatibles con cada plataforma (móvil: Ionicons ya disponible en `mobile/`).
 - Añadir dependencias visuales solo si son necesarias; evitar librerías de UI nuevas sin requerimiento.

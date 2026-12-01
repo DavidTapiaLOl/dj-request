@@ -10,6 +10,38 @@ import type { DateTimeFieldProps } from "./types";
 
 export type { DateTimeFieldProps };
 
+const DATE_TIME_INPUT_CLASS = "djr-datetime-input";
+const dateTimeAlignCss = `
+.${DATE_TIME_INPUT_CLASS},
+.${DATE_TIME_INPUT_CLASS}::-webkit-date-and-time-value,
+.${DATE_TIME_INPUT_CLASS}::-webkit-datetime-edit {
+  text-align: left !important;
+}
+`;
+
+let dateTimeAlignStyleCount = 0;
+let dateTimeAlignStyleElement: HTMLStyleElement | null = null;
+
+function useDateTimeAlignmentStyle() {
+  React.useEffect(() => {
+    dateTimeAlignStyleCount += 1;
+    if (!dateTimeAlignStyleElement) {
+      const style = document.createElement("style");
+      style.setAttribute("data-djr-datetime-align", "true");
+      style.textContent = dateTimeAlignCss;
+      document.head.appendChild(style);
+      dateTimeAlignStyleElement = style;
+    }
+    return () => {
+      dateTimeAlignStyleCount -= 1;
+      if (dateTimeAlignStyleCount === 0 && dateTimeAlignStyleElement) {
+        dateTimeAlignStyleElement.remove();
+        dateTimeAlignStyleElement = null;
+      }
+    };
+  }, []);
+}
+
 function toDatetimeLocal(value: string): string {
   if (!value) return "";
   return value.replace(" ", "T");
@@ -29,6 +61,8 @@ export default function DateTimeField({
 }: DateTimeFieldProps) {
   const [focused, setFocused] = React.useState(false);
 
+  useDateTimeAlignmentStyle();
+
   const handleChange = React.useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
       const next = fromDatetimeLocal(event.target.value);
@@ -45,6 +79,8 @@ export default function DateTimeField({
 
   const inputStyle: React.CSSProperties = {
     width: "100%",
+    minWidth: 0,
+    textAlign: "left",
     minHeight: 54,
     border: `1px solid ${borderColor}`,
     borderRadius: radius.control,
@@ -64,6 +100,7 @@ export default function DateTimeField({
 
   const input = (
     <input
+      className={DATE_TIME_INPUT_CLASS}
       type="datetime-local"
       value={toDatetimeLocal(value)}
       onChange={handleChange}

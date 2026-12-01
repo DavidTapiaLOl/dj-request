@@ -125,6 +125,7 @@ export function AppTextField({
           placeholderTextColor={placeholderTextColor ?? colors.textSecondary}
           style={[
             styles.input,
+            showPasswordToggle && styles.inputWithPasswordToggle,
             multiline && styles.inputMultiline,
             style,
             styles.inputTextColor,
@@ -192,6 +193,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radius.control,
     backgroundColor: colors.surfaceRaised,
+    overflow: "hidden",
   },
   inputShellMultiline: {
     alignItems: "flex-start",
@@ -208,7 +210,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: Platform.OS === "web" ? 12 : 0,
     backgroundColor: "transparent",
+    borderRadius: radius.control,
     ...inputTypography,
+  },
+  inputWithPasswordToggle: {
+    borderTopRightRadius: 0,
+    borderBottomRightRadius: 0,
   },
   inputMultiline: {
     minHeight: 120,
