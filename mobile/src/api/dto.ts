@@ -48,6 +48,7 @@ export type RoomResponse = {
   timezone: string;
   purgeAt: string;
   version: number;
+  djMessage: string | null;
   createdAt: string;
   updatedAt?: string;
   maxSolicitudesSesion: number;
@@ -94,6 +95,12 @@ export type ProfilePhotoUpload = {
 
 // --- Solicitudes (Song Requests) ---
 
+export type SolicitudState =
+  | "pendiente"
+  | "aceptada"
+  | "reproducida"
+  | "rechazada";
+
 export type SolicitudResponse = {
   id: string;
   nombre: string;
@@ -101,8 +108,9 @@ export type SolicitudResponse = {
   generoId: number | null;
   generoNombre: string | null;
   enlace: string | null;
-  estado: string;
+  estado: SolicitudState;
   version: number;
+  isHighlighted: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -124,7 +132,12 @@ export type CreateSolicitudRequest = {
 };
 
 export type UpdateSolicitudStateRequest = {
-  estado: string;
+  estado: SolicitudState;
+  version: number;
+};
+
+export type UpdateSolicitudHighlightRequest = {
+  isHighlighted: boolean;
   version: number;
 };
 
@@ -143,6 +156,21 @@ export type PlaylistPageResponse = {
   pageSize: number;
   totalCount: number;
   hasMore: boolean;
+};
+
+// --- Preferencias del público (solo DJ) ---
+
+export type GenreInsightItem = {
+  genreId: number;
+  name: string;
+  requestCount: number;
+};
+
+export type GenreInsightsResponse = {
+  totalRequests: number;
+  requestsWithGenre: number;
+  requestsWithoutGenre: number;
+  topGenres: GenreInsightItem[];
 };
 
 // --- Esquemas Zod validación ---

@@ -375,6 +375,53 @@ public class GuestEndpointsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CreateSession_RoomWithDjMessage_ReturnsMessage()
+    {
+        var (roomId, code) = await CreateRoomAndGetCodeAsync();
+
+        var patch = await Client.PatchAsJsonAsync($"/api/rooms/{roomId}/message",
+            new { message = "Bienvenidos a la sala", version = 1L });
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+
+        var response = await Client.PostAsJsonAsync("/api/guest-sessions", new CreateGuestSessionRequest(code));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var session = await response.Content.ReadFromJsonAsync<GuestSessionResponse>();
+        Assert.Equal("Bienvenidos a la sala", session!.Room.DjMessage);
+    }
+
+    [Fact]
+    public async Task GetRoom_RoomWithDjMessage_ReturnsMessage()
+    {
+        var (roomId, code) = await CreateRoomAndGetCodeAsync();
+
+        var patch = await Client.PatchAsJsonAsync($"/api/rooms/{roomId}/message",
+            new { message = "Última canción a las 23:00", version = 1L });
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+
+        var token = await CreateSessionAsync(Client, code);
+        var response = await Client.SendAsync(GuestGet(roomId, token));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var room = await response.Content.ReadFromJsonAsync<GuestRoomResponse>();
+        Assert.Equal("Última canción a las 23:00", room!.Room.DjMessage);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+    }
+
+    [Fact]
+    public async Task GetRoom_WithoutDjMessage_ReturnsNull()
+    {
+        var (roomId, code) = await CreateRoomAndGetCodeAsync();
+        var token = await CreateSessionAsync(Client, code);
+
+        var response = await Client.SendAsync(GuestGet(roomId, token));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var room = await response.Content.ReadFromJsonAsync<GuestRoomResponse>();
+        Assert.Null(room!.Room.DjMessage);
+    }
+
+    [Fact]
     public async Task GetRoom_NoToken_Returns401()
     {
         var (roomId, _) = await CreateRoomAndGetCodeAsync();

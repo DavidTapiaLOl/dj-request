@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text.Json;
 using DjRequests.Api.Entities;
 using DjRequests.Api.Modules.Accounts.Dtos;
 using DjRequests.Api.Modules.Guests.Dtos;
@@ -74,6 +75,11 @@ public class SolicitudEndpointsTests : IAsyncLifetime
             new RegisterRequest(email, Password, "DJ Test"));
         Assert.Equal(HttpStatusCode.Created, registerResponse.StatusCode);
 
+        await LoginAsync(client, email);
+    }
+
+    private async Task LoginAsync(HttpClient client, string email = "dj@test.com")
+    {
         var loginResponse = await client.PostAsJsonAsync("/api/auth/login",
             new LoginRequest(email, Password));
         Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
@@ -132,16 +138,32 @@ public class SolicitudEndpointsTests : IAsyncLifetime
         return request;
     }
 
-    private static HttpRequestMessage DjGetList(Guid roomId, string? estado = null, int page = 1, int pageSize = 20)
+    private static HttpRequestMessage DjGetList(
+        Guid roomId,
+        string? estado = null,
+        int page = 1,
+        int pageSize = 20,
+        string? search = null,
+        bool? highlightedOnly = null)
     {
         var qs = $"?page={page}&pageSize={pageSize}";
-        if (!string.IsNullOrEmpty(estado)) qs += $"&estado={estado}";
+        if (estado is not null) qs += $"&estado={Uri.EscapeDataString(estado)}";
+        if (search is not null) qs += $"&search={Uri.EscapeDataString(search)}";
+        if (highlightedOnly.HasValue) qs += $"&highlightedOnly={highlightedOnly.Value.ToString().ToLowerInvariant()}";
         return new HttpRequestMessage(HttpMethod.Get, $"/api/rooms/{roomId}/requests{qs}");
     }
 
     private static HttpRequestMessage DjPatch(Guid roomId, Guid solicitudId, object body)
     {
         return new HttpRequestMessage(HttpMethod.Patch, $"/api/rooms/{roomId}/requests/{solicitudId}")
+        {
+            Content = JsonContent.Create(body)
+        };
+    }
+
+    private static HttpRequestMessage DjHighlight(Guid roomId, Guid solicitudId, object body)
+    {
+        return new HttpRequestMessage(HttpMethod.Patch, $"/api/rooms/{roomId}/requests/{solicitudId}/highlight")
         {
             Content = JsonContent.Create(body)
         };
@@ -176,6 +198,7 @@ public class SolicitudEndpointsTests : IAsyncLifetime
         Assert.Equal("Bailando", solicitud.Nombre);
         Assert.Equal("Enrique Iglesias", solicitud.Artista);
         Assert.Equal((short?)3, solicitud.GeneroId);
+        Assert.Equal("Reguetón", solicitud.GeneroNombre);
         Assert.Equal("https://example.com/song", solicitud.Enlace);
         Assert.Equal("pendiente", solicitud.Estado);
         Assert.Equal(1, solicitud.Version);
@@ -194,7 +217,50 @@ public class SolicitudEndpointsTests : IAsyncLifetime
         var solicitud = await response.Content.ReadFromJsonAsync<SolicitudResponse>();
         Assert.NotNull(solicitud);
         Assert.Null(solicitud.Artista);
+        Assert.Null(solicitud.GeneroId);
+        Assert.Null(solicitud.GeneroNombre);
         Assert.Null(solicitud.Enlace);
+    }
+
+    [Fact]
+    public async Task Create_GenreName_IsReturnedAndSurvivesInactiveGenreOnListsAndUpdate()
+    {
+        var (roomId, code) = await CreateRoomAndGetCodeAsync();
+        var token = await CreateGuestSessionAsync(Client, code);
+
+        var body = MakeSolicitud("Con género", null, 3, null);
+        var createResponse = await Client.SendAsync(GuestPost(roomId, token, body));
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<SolicitudResponse>();
+        Assert.NotNull(created);
+        Assert.Equal((short?)3, created.GeneroId);
+        Assert.Equal("Reguetón", created.GeneroNombre);
+
+        await using (var db = await _factory.CreateDbContextAsync())
+        {
+            var genero = await db.Generos.SingleAsync(g => g.Id == 3);
+            genero.Activo = false;
+            await db.SaveChangesAsync();
+        }
+
+        var guestListResponse = await Client.SendAsync(GuestGetList(roomId, token));
+        Assert.Equal(HttpStatusCode.OK, guestListResponse.StatusCode);
+        var guestPage = await guestListResponse.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.NotNull(guestPage);
+        Assert.Equal("Reguetón", Assert.Single(guestPage.Items).GeneroNombre);
+
+        var djListResponse = await Client.SendAsync(DjGetList(roomId));
+        Assert.Equal(HttpStatusCode.OK, djListResponse.StatusCode);
+        var djPage = await djListResponse.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.NotNull(djPage);
+        Assert.Equal("Reguetón", Assert.Single(djPage.Items).GeneroNombre);
+
+        var updateResponse = await Client.SendAsync(
+            DjPatch(roomId, created.Id, new { estado = "aceptada", version = created.Version }));
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+        var updated = await updateResponse.Content.ReadFromJsonAsync<SolicitudResponse>();
+        Assert.NotNull(updated);
+        Assert.Equal("Reguetón", updated.GeneroNombre);
     }
 
     [Fact]
@@ -445,6 +511,251 @@ public class SolicitudEndpointsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DJ_List_SearchesTitleAndArtist_CaseInsensitiveAndTrimmed()
+    {
+        var (roomId, code) = await CreateRoomAndGetCodeAsync();
+        var session = await SeedSessionAsync(_factory, roomId, FakeTime.UtcNow, FakeTime.UtcNow.AddHours(4));
+
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Bailando de noche", null, "pendiente", FakeTime.UtcNow);
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Otra canción", "ENRIQUE Iglesias", "pendiente", FakeTime.UtcNow.AddSeconds(1));
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Sin coincidencia", null, "pendiente", FakeTime.UtcNow.AddSeconds(2));
+
+        var titleResponse = await Client.SendAsync(DjGetList(roomId, search: "  BAILANDO  "));
+        Assert.Equal(HttpStatusCode.OK, titleResponse.StatusCode);
+        var titlePage = await titleResponse.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Equal("Bailando de noche", Assert.Single(titlePage!.Items).Nombre);
+
+        var artistResponse = await Client.SendAsync(DjGetList(roomId, search: "enrique"));
+        Assert.Equal(HttpStatusCode.OK, artistResponse.StatusCode);
+        var artistPage = await artistResponse.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Equal("Otra canción", Assert.Single(artistPage!.Items).Nombre);
+    }
+
+    [Theory]
+    [InlineData("%", "100% literal")]
+    [InlineData("_", "guion_bajo")]
+    [InlineData("\\", "mezcla\\directa")]
+    public async Task DJ_List_SearchTreatsLikeCharactersLiterally(string search, string expectedTitle)
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var session = await SeedSessionAsync(_factory, roomId, FakeTime.UtcNow, FakeTime.UtcNow.AddHours(4));
+
+        await SeedSolicitudAsync(_factory, roomId, session.Id, expectedTitle, null, "pendiente", FakeTime.UtcNow);
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Sin caracteres especiales", "Artista normal", "pendiente", FakeTime.UtcNow.AddSeconds(1));
+
+        var response = await Client.SendAsync(DjGetList(roomId, search: search));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Equal(expectedTitle, Assert.Single(page!.Items).Nombre);
+        Assert.Equal(1, page.TotalCount);
+    }
+
+    [Theory]
+    [InlineData("pendiente")]
+    [InlineData("aceptada")]
+    [InlineData("reproducida")]
+    [InlineData("rechazada")]
+    public async Task DJ_List_AcceptsEveryRequestState(string estado)
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var session = await SeedSessionAsync(_factory, roomId, FakeTime.UtcNow, FakeTime.UtcNow.AddHours(4));
+        var states = new[] { "pendiente", "aceptada", "reproducida", "rechazada" };
+
+        for (var index = 0; index < states.Length; index++)
+        {
+            await SeedSolicitudAsync(
+                _factory,
+                roomId,
+                session.Id,
+                $"Solicitud {states[index]}",
+                null,
+                states[index],
+                FakeTime.UtcNow.AddSeconds(index));
+        }
+
+        var response = await Client.SendAsync(DjGetList(roomId, estado: $"  {estado.ToUpperInvariant()}  "));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Equal(estado, Assert.Single(page!.Items).Estado);
+        Assert.Equal(1, page.TotalCount);
+    }
+
+    [Fact]
+    public async Task DJ_List_InvalidState_ReturnsFieldError()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+
+        var response = await Client.SendAsync(DjGetList(roomId, estado: "desconocida"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
+        Assert.NotNull(problem);
+        Assert.True(problem.Errors.ContainsKey("estado"));
+    }
+
+    [Fact]
+    public async Task DJ_List_CombinesSearchAndState()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var session = await SeedSessionAsync(_factory, roomId, FakeTime.UtcNow, FakeTime.UtcNow.AddHours(4));
+
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Bailando pendiente", null, "pendiente", FakeTime.UtcNow);
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Bailando aceptada", null, "aceptada", FakeTime.UtcNow.AddSeconds(1));
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Otra aceptada", null, "aceptada", FakeTime.UtcNow.AddSeconds(2));
+
+        var response = await Client.SendAsync(DjGetList(roomId, estado: "aceptada", search: "bailando"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Equal("Bailando aceptada", Assert.Single(page!.Items).Nombre);
+        Assert.Equal(1, page.TotalCount);
+        Assert.False(page.HasMore);
+    }
+
+    [Fact]
+    public async Task DJ_List_PaginatesAndCountsFilteredResults()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var session = await SeedSessionAsync(_factory, roomId, FakeTime.UtcNow, FakeTime.UtcNow.AddHours(4));
+
+        for (var index = 0; index < 7; index++)
+        {
+            await SeedSolicitudAsync(
+                _factory,
+                roomId,
+                session.Id,
+                $"Favorita {index}",
+                null,
+                "pendiente",
+                FakeTime.UtcNow.AddSeconds(index));
+        }
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "No coincide", null, "pendiente", FakeTime.UtcNow.AddSeconds(8));
+
+        var firstResponse = await Client.SendAsync(DjGetList(roomId, page: 1, pageSize: 3, search: "favorita"));
+        var firstPage = await firstResponse.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Equal(7, firstPage!.TotalCount);
+        Assert.Equal(3, firstPage.Items.Count);
+        Assert.True(firstPage.HasMore);
+
+        var lastResponse = await Client.SendAsync(DjGetList(roomId, page: 3, pageSize: 3, search: "favorita"));
+        var lastPage = await lastResponse.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Equal(7, lastPage!.TotalCount);
+        Assert.Single(lastPage.Items);
+        Assert.False(lastPage.HasMore);
+    }
+
+    [Fact]
+    public async Task DJ_List_SearchFindsRequestOutsideUnfilteredFirstPage()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var session = await SeedSessionAsync(_factory, roomId, FakeTime.UtcNow, FakeTime.UtcNow.AddHours(4));
+
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Objetivo profundo", null, "pendiente", FakeTime.UtcNow);
+        for (var index = 1; index <= 21; index++)
+        {
+            await SeedSolicitudAsync(
+                _factory,
+                roomId,
+                session.Id,
+                $"Reciente {index}",
+                null,
+                "pendiente",
+                FakeTime.UtcNow.AddSeconds(index));
+        }
+
+        var unfilteredResponse = await Client.SendAsync(DjGetList(roomId));
+        var unfilteredPage = await unfilteredResponse.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.DoesNotContain(unfilteredPage!.Items, item => item.Nombre == "Objetivo profundo");
+
+        var searchResponse = await Client.SendAsync(DjGetList(roomId, search: "objetivo"));
+        var searchPage = await searchResponse.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Equal("Objetivo profundo", Assert.Single(searchPage!.Items).Nombre);
+    }
+
+    [Fact]
+    public async Task DJ_List_SearchWithoutMatches_ReturnsEmptyPage()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+
+        var response = await Client.SendAsync(DjGetList(roomId, search: "inexistente"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Empty(page!.Items);
+        Assert.Equal(0, page.TotalCount);
+        Assert.False(page.HasMore);
+    }
+
+    [Fact]
+    public async Task DJ_List_SearchIsIsolatedByRoomAndOwner()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var room2 = await CreateRoomAsync(Client, FakeTime.UtcNow, "Otra sala propia");
+        var session1 = await SeedSessionAsync(_factory, roomId, FakeTime.UtcNow, FakeTime.UtcNow.AddHours(4));
+        var session2 = await SeedSessionAsync(_factory, room2.Id, FakeTime.UtcNow, FakeTime.UtcNow.AddHours(4));
+        await SeedSolicitudAsync(_factory, roomId, session1.Id, "Privada sala uno", null, "pendiente", FakeTime.UtcNow);
+        await SeedSolicitudAsync(_factory, room2.Id, session2.Id, "Privada sala dos", null, "pendiente", FakeTime.UtcNow);
+
+        var ownResponse = await Client.SendAsync(DjGetList(roomId, search: "privada"));
+        var ownPage = await ownResponse.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.Equal("Privada sala uno", Assert.Single(ownPage!.Items).Nombre);
+
+        var otherClient = _factory.CreateClient();
+        await RegisterAndLoginAsync(otherClient, "search-owner@test.com");
+        var otherResponse = await otherClient.SendAsync(DjGetList(roomId, search: "privada"));
+        Assert.Equal(HttpStatusCode.NotFound, otherResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task DJ_List_EmptySearchPreservesPreviousBehavior()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var session = await SeedSessionAsync(_factory, roomId, FakeTime.UtcNow, FakeTime.UtcNow.AddHours(4));
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Primera", null, "pendiente", FakeTime.UtcNow);
+        await SeedSolicitudAsync(_factory, roomId, session.Id, "Segunda", null, "aceptada", FakeTime.UtcNow.AddSeconds(1));
+
+        var withoutParameters = await Client.SendAsync(DjGetList(roomId));
+        var emptySearch = await Client.SendAsync(DjGetList(roomId, estado: "   ", search: "   "));
+        var originalPage = await withoutParameters.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        var emptyPage = await emptySearch.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+
+        Assert.Equal(HttpStatusCode.OK, emptySearch.StatusCode);
+        Assert.Equal(originalPage!.TotalCount, emptyPage!.TotalCount);
+        Assert.Equal(originalPage.Items.Select(item => item.Id), emptyPage.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task DJ_List_SearchLongerThanMaximum_ReturnsFieldError()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+
+        var response = await Client.SendAsync(DjGetList(roomId, search: new string('a', 101)));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
+        Assert.NotNull(problem);
+        Assert.True(problem.Errors.ContainsKey("search"));
+    }
+
+    [Fact]
+    public async Task DJ_List_SearchWithNullCharacter_ReturnsFieldError()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"/api/rooms/{roomId}/requests?search=%00");
+
+        var response = await Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
+        Assert.NotNull(problem);
+        Assert.True(problem.Errors.ContainsKey("search"));
+    }
+
+    [Fact]
     public async Task DJ_List_OtherDjRoom_Returns404()
     {
         var (roomId, _) = await CreateRoomAndGetCodeAsync();
@@ -647,6 +958,391 @@ public class SolicitudEndpointsTests : IAsyncLifetime
 
     #endregion
 
+    #region Destacar solicitudes
+
+    [Fact]
+    public async Task Highlight_DefaultsToFalse_AndSetsAndClearsPersistently()
+    {
+        var (roomId, code) = await CreateRoomAndGetCodeAsync();
+        var token = await CreateGuestSessionAsync(Client, code);
+        var createResp = await Client.SendAsync(GuestPost(roomId, token, MakeSolicitud("Destacable")));
+        var created = await createResp.Content.ReadFromJsonAsync<SolicitudResponse>();
+        Assert.False(created!.IsHighlighted);
+
+        var highlightResponse = await Client.SendAsync(
+            DjHighlight(roomId, created.Id, new { isHighlighted = true, version = created.Version }));
+        Assert.Equal(HttpStatusCode.OK, highlightResponse.StatusCode);
+        var highlighted = await highlightResponse.Content.ReadFromJsonAsync<SolicitudResponse>();
+        Assert.True(highlighted!.IsHighlighted);
+        Assert.Equal(created.Version + 1, highlighted.Version);
+
+        var listAfterHighlight = await Client.GetFromJsonAsync<SolicitudPageResponse>(
+            $"/api/rooms/{roomId}/requests");
+        var persisted = Assert.Single(listAfterHighlight!.Items);
+        Assert.True(persisted.IsHighlighted);
+        Assert.Equal(highlighted.Version, persisted.Version);
+
+        var clearResponse = await Client.SendAsync(
+            DjHighlight(roomId, created.Id, new { isHighlighted = false, version = highlighted.Version }));
+        Assert.Equal(HttpStatusCode.OK, clearResponse.StatusCode);
+        var cleared = await clearResponse.Content.ReadFromJsonAsync<SolicitudResponse>();
+        Assert.False(cleared!.IsHighlighted);
+        Assert.Equal(highlighted.Version + 1, cleared.Version);
+
+        var listAfterClear = await Client.GetFromJsonAsync<SolicitudPageResponse>(
+            $"/api/rooms/{roomId}/requests");
+        Assert.False(Assert.Single(listAfterClear!.Items).IsHighlighted);
+    }
+
+    [Fact]
+    public async Task Highlight_NoOp_KeepsVersionAndUpdatedAt()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var now0 = FakeTime.UtcNow;
+        var session = await SeedSessionAsync(_factory, roomId, now0, now0.AddHours(4));
+        var solicitudId = await SeedSolicitudAsync(_factory, roomId, session.Id, "No-op", now0);
+
+        var first = await Client.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = true, version = 1 }));
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var firstBody = await first.Content.ReadFromJsonAsync<SolicitudResponse>();
+        Assert.NotNull(firstBody);
+        Assert.True(firstBody!.IsHighlighted);
+        Assert.Equal(2, firstBody.Version);
+
+        var persistedAfterFirst = (await Client.GetFromJsonAsync<SolicitudPageResponse>(
+            $"/api/rooms/{roomId}/requests"))!.Items.Single(s => s.Id == solicitudId);
+
+        FakeTime.Advance(TimeSpan.FromMinutes(5));
+
+        var noOp = await Client.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = true, version = firstBody.Version }));
+        Assert.Equal(HttpStatusCode.OK, noOp.StatusCode);
+        var noOpBody = await noOp.Content.ReadFromJsonAsync<SolicitudResponse>();
+        Assert.NotNull(noOpBody);
+        Assert.Equal(firstBody.Version, noOpBody!.Version);
+        Assert.Equal(persistedAfterFirst.UpdatedAt, noOpBody.UpdatedAt);
+        Assert.True(noOpBody.IsHighlighted);
+
+        var persistedAfterNoOp = (await Client.GetFromJsonAsync<SolicitudPageResponse>(
+            $"/api/rooms/{roomId}/requests"))!.Items.Single(s => s.Id == solicitudId);
+        Assert.Equal(persistedAfterFirst.Version, persistedAfterNoOp.Version);
+        Assert.Equal(persistedAfterFirst.UpdatedAt, persistedAfterNoOp.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task Highlight_InvalidPayload_Returns400()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var now0 = FakeTime.UtcNow;
+        var session = await SeedSessionAsync(_factory, roomId, now0, now0.AddHours(4));
+        var solicitudId = await SeedSolicitudAsync(_factory, roomId, session.Id, "Inválida", now0);
+
+        var missingValue = await Client.SendAsync(DjHighlight(roomId, solicitudId, new { version = 1 }));
+        Assert.Equal(HttpStatusCode.BadRequest, missingValue.StatusCode);
+
+        var missingVersion = await Client.SendAsync(DjHighlight(roomId, solicitudId, new { isHighlighted = true }));
+        Assert.Equal(HttpStatusCode.BadRequest, missingVersion.StatusCode);
+
+        var nonPositiveVersion = await Client.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = true, version = 0 }));
+        Assert.Equal(HttpStatusCode.BadRequest, nonPositiveVersion.StatusCode);
+
+        var negativeVersion = await Client.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = true, version = -3 }));
+        Assert.Equal(HttpStatusCode.BadRequest, negativeVersion.StatusCode);
+
+        var wrongType = await Client.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = "sí", version = 1 }));
+        Assert.Equal(HttpStatusCode.BadRequest, wrongType.StatusCode);
+    }
+
+    [Fact]
+    public async Task Highlight_StaleVersion_Returns409()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var now0 = FakeTime.UtcNow;
+        var session = await SeedSessionAsync(_factory, roomId, now0, now0.AddHours(4));
+        var solicitudId = await SeedSolicitudAsync(_factory, roomId, session.Id, "Versión", now0);
+
+        var response = await Client.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = true, version = 999 }));
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Highlight_NotFoundOrOtherOwner_Returns404()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var now0 = FakeTime.UtcNow;
+        var session = await SeedSessionAsync(_factory, roomId, now0, now0.AddHours(4));
+        var solicitudId = await SeedSolicitudAsync(_factory, roomId, session.Id, "Ajena", now0);
+
+        var missingRoom = await Client.SendAsync(
+            DjHighlight(Guid.NewGuid(), solicitudId, new { isHighlighted = true, version = 1 }));
+        Assert.Equal(HttpStatusCode.NotFound, missingRoom.StatusCode);
+
+        var missingSolicitud = await Client.SendAsync(
+            DjHighlight(roomId, Guid.NewGuid(), new { isHighlighted = true, version = 1 }));
+        Assert.Equal(HttpStatusCode.NotFound, missingSolicitud.StatusCode);
+
+        var client2 = _factory.CreateClient();
+        await RegisterAndLoginAsync(client2, "otro-dj-highlight@test.com");
+        var otherDj = await client2.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = true, version = 1 }));
+        Assert.Equal(HttpStatusCode.NotFound, otherDj.StatusCode);
+    }
+
+    [Fact]
+    public async Task Highlight_RequestFromAnotherRoom_Returns404()
+    {
+        await RegisterAndLoginAsync(Client);
+        var now0 = FakeTime.UtcNow;
+        var roomA = await CreateRoomAsync(Client, now0, "Sala A");
+        var roomB = await CreateRoomAsync(Client, now0, "Sala B");
+        var sessionA = await SeedSessionAsync(_factory, roomA.Id, now0, roomA.EndsAt);
+        var solicitudA = await SeedSolicitudAsync(_factory, roomA.Id, sessionA.Id, "De A", now0);
+
+        var response = await Client.SendAsync(
+            DjHighlight(roomB.Id, solicitudA, new { isHighlighted = true, version = 1 }));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Highlight_FinishedRoomWithinRetention_Allowed_AndPurged_Returns404()
+    {
+        await RegisterAndLoginAsync(Client);
+        var now0 = FakeTime.UtcNow;
+        var room = await CreateRoomAsync(Client, now0);
+        var session = await SeedSessionAsync(_factory, room.Id, now0, room.EndsAt);
+        var solicitudId = await SeedSolicitudAsync(_factory, room.Id, session.Id, "Finalizada", now0);
+
+        FakeTime.Advance(TimeSpan.FromHours(5));
+        await LoginAsync(Client);
+
+        var allowed = await Client.SendAsync(
+            DjHighlight(room.Id, solicitudId, new { isHighlighted = true, version = 1 }));
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+
+        FakeTime.Advance(TimeSpan.FromDays(8));
+        await LoginAsync(Client);
+
+        var purged = await Client.SendAsync(
+            DjHighlight(room.Id, solicitudId, new { isHighlighted = false, version = 2 }));
+        Assert.Equal(HttpStatusCode.NotFound, purged.StatusCode);
+    }
+
+    [Fact]
+    public async Task Highlight_AndStateChange_KeepBothChanges()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var now0 = FakeTime.UtcNow;
+        var session = await SeedSessionAsync(_factory, roomId, now0, now0.AddHours(4));
+        var solicitudId = await SeedSolicitudAsync(_factory, roomId, session.Id, "Carrera", now0);
+
+        var highlightTask = Client.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = true, version = 1 }));
+        var stateTask = Client.SendAsync(
+            DjPatch(roomId, solicitudId, new { estado = "aceptada", version = 1 }));
+
+        await Task.WhenAll(highlightTask, stateTask);
+        var highlightResponse = await highlightTask;
+        var stateResponse = await stateTask;
+
+        var statuses = new[] { highlightResponse.StatusCode, stateResponse.StatusCode };
+        Assert.Contains(HttpStatusCode.OK, statuses);
+        Assert.Contains(HttpStatusCode.Conflict, statuses);
+
+        var current = (await Client.GetFromJsonAsync<SolicitudPageResponse>(
+            $"/api/rooms/{roomId}/requests"))!.Items.Single(s => s.Id == solicitudId);
+
+        if (!current.IsHighlighted)
+        {
+            var retryHighlight = await Client.SendAsync(
+                DjHighlight(roomId, solicitudId, new { isHighlighted = true, version = current.Version }));
+            Assert.Equal(HttpStatusCode.OK, retryHighlight.StatusCode);
+            current = (await retryHighlight.Content.ReadFromJsonAsync<SolicitudResponse>())!;
+        }
+
+        if (current.Estado != "aceptada")
+        {
+            var retryState = await Client.SendAsync(
+                DjPatch(roomId, solicitudId, new { estado = "aceptada", version = current.Version }));
+            Assert.Equal(HttpStatusCode.OK, retryState.StatusCode);
+            current = (await retryState.Content.ReadFromJsonAsync<SolicitudResponse>())!;
+        }
+
+        Assert.True(current.IsHighlighted);
+        Assert.Equal("aceptada", current.Estado);
+    }
+
+    [Fact]
+    public async Task DJ_List_HighlightedOnly_CombinesWithSearchAndStateAndPaginates()
+    {
+        await RegisterAndLoginAsync(Client);
+        var now0 = FakeTime.UtcNow;
+        var room = await CreateRoomAsync(Client, now0);
+        var session = await SeedSessionAsync(_factory, room.Id, now0, room.EndsAt);
+
+        var a = await SeedSolicitudAsync(_factory, room.Id, session.Id, "Mix Uno", null, "pendiente", now0.AddMinutes(-1));
+        var b = await SeedSolicitudAsync(_factory, room.Id, session.Id, "Mix Dos", null, "aceptada", now0.AddMinutes(-2));
+        var c = await SeedSolicitudAsync(_factory, room.Id, session.Id, "Otra", null, "pendiente", now0.AddMinutes(-3));
+        await SeedSolicitudAsync(_factory, room.Id, session.Id, "Mix Tres", null, "pendiente", now0.AddMinutes(-4));
+        var e = await SeedSolicitudAsync(_factory, room.Id, session.Id, "Mix Cuatro", null, "pendiente", now0.AddMinutes(-5));
+
+        foreach (var id in new[] { a, b, c, e })
+        {
+            var response = await Client.SendAsync(
+                DjHighlight(room.Id, id, new { isHighlighted = true, version = 1 }));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        var firstPage = await Client.SendAsync(
+            DjGetList(room.Id, estado: "pendiente", search: "Mix", page: 1, pageSize: 1, highlightedOnly: true));
+        Assert.Equal(HttpStatusCode.OK, firstPage.StatusCode);
+        var first = await firstPage.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.NotNull(first);
+        Assert.Equal(2, first!.TotalCount);
+        Assert.True(first.HasMore);
+        Assert.Equal("Mix Uno", Assert.Single(first.Items).Nombre);
+
+        var secondPage = await Client.SendAsync(
+            DjGetList(room.Id, estado: "pendiente", search: "Mix", page: 2, pageSize: 1, highlightedOnly: true));
+        var second = await secondPage.Content.ReadFromJsonAsync<SolicitudPageResponse>();
+        Assert.NotNull(second);
+        Assert.Equal(2, second!.TotalCount);
+        Assert.False(second.HasMore);
+        Assert.Equal("Mix Cuatro", Assert.Single(second.Items).Nombre);
+    }
+
+    [Fact]
+    public async Task Guest_Responses_DoNotExposeIsHighlighted()
+    {
+        var (roomId, code) = await CreateRoomAndGetCodeAsync();
+        var token = await CreateGuestSessionAsync(Client, code);
+
+        var createResponse = await Client.SendAsync(GuestPost(roomId, token, MakeSolicitud("Privada")));
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var createJson = await createResponse.Content.ReadAsStringAsync();
+        using (var createDoc = JsonDocument.Parse(createJson))
+        {
+            Assert.False(createDoc.RootElement.TryGetProperty("isHighlighted", out _));
+        }
+
+        var created = JsonSerializer.Deserialize<SolicitudResponse>(
+            createJson, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var highlightResponse = await Client.SendAsync(
+            DjHighlight(roomId, created.Id, new { isHighlighted = true, version = created.Version }));
+        Assert.Equal(HttpStatusCode.OK, highlightResponse.StatusCode);
+
+        var guestListResponse = await Client.SendAsync(GuestGetList(roomId, token));
+        var guestListJson = await guestListResponse.Content.ReadAsStringAsync();
+        using var guestDoc = JsonDocument.Parse(guestListJson);
+        var guestItem = guestDoc.RootElement.GetProperty("items")[0];
+        Assert.False(guestItem.TryGetProperty("isHighlighted", out _));
+
+        var djListResponse = await Client.GetAsync($"/api/rooms/{roomId}/requests");
+        var djListJson = await djListResponse.Content.ReadAsStringAsync();
+        using var djDoc = JsonDocument.Parse(djListJson);
+        var djItem = djDoc.RootElement.GetProperty("items")[0];
+        Assert.True(djItem.TryGetProperty("isHighlighted", out var isHighlighted));
+        Assert.True(isHighlighted.GetBoolean());
+    }
+
+    [Fact]
+    public async Task Guest_CannotModifyHighlight()
+    {
+        var (roomId, code) = await CreateRoomAndGetCodeAsync();
+        var token = await CreateGuestSessionAsync(Client, code);
+        var createResp = await Client.SendAsync(GuestPost(roomId, token, MakeSolicitud("Solo DJ")));
+        var created = await createResp.Content.ReadFromJsonAsync<GuestSolicitudResponse>();
+
+        var request = new HttpRequestMessage(
+            HttpMethod.Patch,
+            $"/api/guest/rooms/{roomId}/requests/{created!.Id}/highlight")
+        {
+            Content = JsonContent.Create(new { isHighlighted = true, version = created.Version })
+        };
+        request.Headers.Add("X-Guest-Token", token);
+
+        var response = await Client.SendAsync(request);
+        Assert.False(response.IsSuccessStatusCode);
+
+        var current = (await Client.GetFromJsonAsync<SolicitudPageResponse>(
+            $"/api/rooms/{roomId}/requests"))!.Items.Single(s => s.Id == created.Id);
+        Assert.False(current.IsHighlighted);
+    }
+
+    [Fact]
+    public async Task Highlight_DoesNotChangeGenreInsightsOrQuota()
+    {
+        await RegisterAndLoginAsync(Client);
+        var now0 = FakeTime.UtcNow;
+        var room = await CreateRoomAsync(Client, now0);
+
+        await using (var db = await _factory.CreateDbContextAsync())
+        {
+            var sala = await db.Salas.SingleAsync(s => s.Id == room.Id);
+            sala.MaxSolicitudesSesion = 1;
+            await db.SaveChangesAsync();
+        }
+
+        var session = await SeedSessionAsync(_factory, room.Id, now0, room.EndsAt);
+        var createResponse = await Client.SendAsync(
+            GuestPost(room.Id, session.Token, MakeSolicitud("Con género", "Artista", generoId: 3)));
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        var created = await createResponse.Content.ReadFromJsonAsync<GuestSolicitudResponse>();
+
+        var before = await Client.GetFromJsonAsync<GenreInsightsResponse>(
+            $"/api/rooms/{room.Id}/genre-insights");
+        Assert.NotNull(before);
+        Assert.Equal(1, before!.TotalRequests);
+        Assert.Equal(1, before.RequestsWithGenre);
+
+        var highlightResponse = await Client.SendAsync(
+            DjHighlight(room.Id, created!.Id, new { isHighlighted = true, version = created.Version }));
+        Assert.Equal(HttpStatusCode.OK, highlightResponse.StatusCode);
+
+        var after = await Client.GetFromJsonAsync<GenreInsightsResponse>(
+            $"/api/rooms/{room.Id}/genre-insights");
+        Assert.Equal(before.TotalRequests, after!.TotalRequests);
+        Assert.Equal(before.RequestsWithGenre, after.RequestsWithGenre);
+        Assert.Equal(before.RequestsWithoutGenre, after.RequestsWithoutGenre);
+        Assert.Equal(
+            before.TopGenres.Select(g => (g.GenreId, g.RequestCount)),
+            after.TopGenres.Select(g => (g.GenreId, g.RequestCount)));
+
+        FakeTime.Advance(TimeSpan.FromSeconds(31));
+        var secondResponse = await Client.SendAsync(
+            GuestPost(room.Id, session.Token, MakeSolicitud("Excede cuota")));
+        Assert.Equal(HttpStatusCode.TooManyRequests, secondResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Highlight_ReturnsNoStoreOnSuccessAndErrors()
+    {
+        var (roomId, _) = await CreateRoomAndGetCodeAsync();
+        var now0 = FakeTime.UtcNow;
+        var session = await SeedSessionAsync(_factory, roomId, now0, now0.AddHours(4));
+        var solicitudId = await SeedSolicitudAsync(_factory, roomId, session.Id, "No-store", now0);
+
+        var success = await Client.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = true, version = 1 }));
+        Assert.Equal(HttpStatusCode.OK, success.StatusCode);
+        Assert.Contains("no-store", success.Headers.CacheControl?.ToString());
+
+        var invalid = await Client.SendAsync(DjHighlight(roomId, solicitudId, new { version = 2 }));
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("no-store", invalid.Headers.CacheControl?.ToString());
+
+        var conflict = await Client.SendAsync(
+            DjHighlight(roomId, solicitudId, new { isHighlighted = false, version = 999 }));
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Contains("no-store", conflict.Headers.CacheControl?.ToString());
+    }
+
+    #endregion
+
     #region Límites
 
     [Fact]
@@ -736,6 +1432,18 @@ public class SolicitudEndpointsTests : IAsyncLifetime
         string nombre,
         DateTimeOffset now)
     {
+        return await SeedSolicitudAsync(factory, salaId, sesionId, nombre, null, "pendiente", now);
+    }
+
+    private static async Task<Guid> SeedSolicitudAsync(
+        WebAppFactory factory,
+        Guid salaId,
+        Guid sesionId,
+        string nombre,
+        string? artista,
+        string estado,
+        DateTimeOffset now)
+    {
         var id = Guid.NewGuid();
 
         await using var db = await factory.CreateDbContextAsync();
@@ -745,7 +1453,8 @@ public class SolicitudEndpointsTests : IAsyncLifetime
             SalaId = salaId,
             SesionId = sesionId,
             Nombre = nombre,
-            Estado = "pendiente",
+            Artista = artista,
+            Estado = estado,
             IdempotencyKey = Guid.NewGuid(),
             Version = 1,
             CreatedAt = now,

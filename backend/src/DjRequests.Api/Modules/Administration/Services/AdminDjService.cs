@@ -3,6 +3,7 @@ using DjRequests.Api.Modules.Administration.Dtos;
 using DjRequests.Api.Modules.Common;
 using DjRequests.Api.Modules.Profiles.Dtos;
 using DjRequests.Api.Modules.Profiles.Services;
+using DjRequests.Api.Modules.Realtime;
 using System.Data;
 using DjRequests.Api.Persistence;
 using Microsoft.AspNetCore.Identity;
@@ -28,22 +29,23 @@ public sealed class AdminDjService
 {
     public const int MaxSearchLength = 100;
 
-    private const string LikeEscape = "\\";
-
     public static readonly string[] ValidStates = ["activo", "suspendido"];
 
     private readonly DjRequestsDbContext _context;
     private readonly IFileStorage _fileStorage;
     private readonly UserManager<DjAccount> _djUserManager;
+    private readonly DjConnectionRegistry _connections;
 
     public AdminDjService(
         DjRequestsDbContext context,
         IFileStorage fileStorage,
-        UserManager<DjAccount> djUserManager)
+        UserManager<DjAccount> djUserManager,
+        DjConnectionRegistry connections)
     {
         _context = context;
         _fileStorage = fileStorage;
         _djUserManager = djUserManager;
+        _connections = connections;
     }
 
     public static bool IsValidEstado(string estado) => ValidStates.Contains(estado);
@@ -59,10 +61,10 @@ public sealed class AdminDjService
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var pattern = BuildLikePattern(search);
+            var pattern = PostgresLikePattern.ContainsLiteral(search);
             query = query.Where(d =>
-                EF.Functions.ILike(d.Email!, pattern, LikeEscape) ||
-                EF.Functions.ILike(d.NombreArtistico, pattern, LikeEscape));
+                EF.Functions.ILike(d.Email!, pattern, PostgresLikePattern.EscapeCharacter) ||
+                EF.Functions.ILike(d.NombreArtistico, pattern, PostgresLikePattern.EscapeCharacter));
         }
 
         if (!string.IsNullOrWhiteSpace(estado))
@@ -249,17 +251,12 @@ public sealed class AdminDjService
         await adminContext.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
+        if (requestedEstado == "suspendido")
+        {
+            _connections.DisconnectDj(dj.Id);
+        }
+
         return new AdminDjStateUpdateResult(AdminDjStateUpdateStatus.Success, dj.Id, dj.Estado);
-    }
-
-    private static string BuildLikePattern(string search)
-    {
-        var escaped = search
-            .Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("%", "\\%", StringComparison.Ordinal)
-            .Replace("_", "\\_", StringComparison.Ordinal);
-
-        return $"%{escaped}%";
     }
 
     private sealed record AdminDjProfileData(

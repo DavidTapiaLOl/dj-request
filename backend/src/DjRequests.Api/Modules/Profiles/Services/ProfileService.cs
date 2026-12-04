@@ -4,10 +4,7 @@ using DjRequests.Api.Modules.Profiles.Options;
 using DjRequests.Api.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Processing;
+using SkiaSharp;
 
 namespace DjRequests.Api.Modules.Profiles.Services;
 
@@ -393,93 +390,187 @@ public sealed class ProfileService(
             bytes = await ReadAllBytesWithLimitAsync(stream, _storageOptions.MaxFileSizeBytes, cancellationToken);
         }
 
-        ImageInfo info;
-        using (var identifyStream = new MemoryStream(bytes, writable: false))
-        {
-            try
-            {
-                info = await Image.IdentifyAsync(identifyStream, cancellationToken);
-            }
-            catch (UnknownImageFormatException)
-            {
-                throw InvalidPhoto("El archivo no es una imagen compatible. Usa JPEG o PNG.");
-            }
-            catch (InvalidImageContentException)
-            {
-                throw InvalidPhoto("El archivo no es una imagen válida.");
-            }
-        }
-
-        var format = info.Metadata.DecodedImageFormat;
-        var isPng = format is PngFormat;
-        var isJpeg = format is JpegFormat;
+        using var codec = CreateCodec(bytes);
+        var isPng = codec.EncodedFormat == SKEncodedImageFormat.Png;
+        var isJpeg = codec.EncodedFormat == SKEncodedImageFormat.Jpeg;
 
         if (!isPng && !isJpeg)
         {
             throw InvalidPhoto("Formato no compatible. Usa JPEG o PNG.");
         }
 
-        if (info.Width <= 0 || info.Height <= 0)
+        var sourceInfo = codec.Info;
+        if (sourceInfo.Width <= 0 || sourceInfo.Height <= 0)
         {
             throw InvalidPhoto("La imagen no tiene dimensiones válidas.");
         }
 
-        if ((long)info.Width * info.Height > _storageOptions.MaxSourcePixels)
+        if ((long)sourceInfo.Width * sourceInfo.Height > _storageOptions.MaxSourcePixels)
         {
             throw InvalidPhoto("La imagen tiene demasiados píxeles. Usa una imagen más pequeña.");
         }
 
-        Image image;
+        using var decoded = Decode(codec, sourceInfo);
+        using var processed = OrientAndResize(decoded, codec.EncodedOrigin, _storageOptions.MaxDimensionPx);
+
+        using var output = new MemoryStream();
+        var format = isPng ? SKEncodedImageFormat.Png : SKEncodedImageFormat.Jpeg;
+        var quality = isPng ? 100 : 82;
+        if (!processed.Encode(output, format, quality))
+        {
+            throw InvalidPhoto("No se pudo procesar la imagen.");
+        }
+
+        return (output.ToArray(), isPng ? ".png" : ".jpg");
+    }
+
+    private static SKCodec CreateCodec(byte[] bytes)
+    {
         try
         {
-            image = await Image.LoadAsync(new MemoryStream(bytes, writable: false), cancellationToken);
+            return SKCodec.Create(new MemoryStream(bytes, writable: false))
+                ?? throw InvalidPhoto("El archivo no es una imagen compatible. Usa JPEG o PNG.");
         }
-        catch (UnknownImageFormatException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException)
         {
             throw InvalidPhoto("El archivo no es una imagen compatible. Usa JPEG o PNG.");
         }
-        catch (InvalidImageContentException)
+    }
+
+    private static SKBitmap Decode(SKCodec codec, SKImageInfo sourceInfo)
+    {
+        var decodeInfo = new SKImageInfo(
+            sourceInfo.Width,
+            sourceInfo.Height,
+            SKColorType.Rgba8888,
+            SKAlphaType.Premul);
+        var bitmap = new SKBitmap(decodeInfo);
+
+        try
         {
-            throw InvalidPhoto("El archivo no es una imagen válida.");
+            var result = codec.GetPixels(decodeInfo, bitmap.GetPixels());
+            if (result != SKCodecResult.Success)
+            {
+                bitmap.Dispose();
+                throw InvalidPhoto("El archivo no es una imagen válida.");
+            }
+
+            return bitmap;
         }
-
-        using (image)
+        catch
         {
-            image.Mutate(x => x.AutoOrient());
-
-            if (image.Width > _storageOptions.MaxDimensionPx || image.Height > _storageOptions.MaxDimensionPx)
-            {
-                image.Mutate(x => x.Resize(new ResizeOptions
-                {
-                    Size = new Size(_storageOptions.MaxDimensionPx, _storageOptions.MaxDimensionPx),
-                    Mode = ResizeMode.Max
-                }));
-            }
-
-            StripMetadata(image);
-
-            using var output = new MemoryStream();
-            if (isPng)
-            {
-                await image.SaveAsPngAsync(output, cancellationToken);
-            }
-            else
-            {
-                await image.SaveAsJpegAsync(output, new JpegEncoder { Quality = 82 }, cancellationToken);
-            }
-
-            return (output.ToArray(), isPng ? ".png" : ".jpg");
+            bitmap.Dispose();
+            throw;
         }
     }
 
-    private static void StripMetadata(Image image)
+    private static SKBitmap OrientAndResize(SKBitmap source, SKEncodedOrigin origin, int maxDimension)
     {
-        image.Metadata.ExifProfile = null;
-        image.Metadata.IptcProfile = null;
-        image.Metadata.XmpProfile = null;
-        image.Metadata.IccProfile = null;
-        image.Metadata.CicpProfile = null;
-        image.Metadata.GetPngMetadata().TextData.Clear();
+        var swapsDimensions = origin is SKEncodedOrigin.LeftTop
+            or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom
+            or SKEncodedOrigin.LeftBottom;
+        var orientedWidth = swapsDimensions ? source.Height : source.Width;
+        var orientedHeight = swapsDimensions ? source.Width : source.Height;
+        var scale = Math.Min(1d, maxDimension / (double)Math.Max(orientedWidth, orientedHeight));
+        var width = Math.Max(1, (int)Math.Round(orientedWidth * scale));
+        var height = Math.Max(1, (int)Math.Round(orientedHeight * scale));
+
+        var matrix = GetOrientationMatrix(origin, source.Width, source.Height);
+        matrix.ScaleX *= (float)scale;
+        matrix.SkewX *= (float)scale;
+        matrix.TransX *= (float)scale;
+        matrix.SkewY *= (float)scale;
+        matrix.ScaleY *= (float)scale;
+        matrix.TransY *= (float)scale;
+
+        var result = new SKBitmap(new SKImageInfo(
+            width,
+            height,
+            SKColorType.Rgba8888,
+            SKAlphaType.Premul));
+
+        try
+        {
+            using var canvas = new SKCanvas(result);
+            canvas.Clear(SKColors.Transparent);
+            canvas.SetMatrix(matrix);
+            canvas.DrawBitmap(
+                source,
+                0,
+                0,
+                new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear),
+                null);
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    private static SKMatrix GetOrientationMatrix(SKEncodedOrigin origin, int width, int height)
+    {
+        return origin switch
+        {
+            SKEncodedOrigin.TopRight => new SKMatrix
+            {
+                ScaleX = -1,
+                ScaleY = 1,
+                TransX = width,
+                Persp2 = 1
+            },
+            SKEncodedOrigin.BottomRight => new SKMatrix
+            {
+                ScaleX = -1,
+                ScaleY = -1,
+                TransX = width,
+                TransY = height,
+                Persp2 = 1
+            },
+            SKEncodedOrigin.BottomLeft => new SKMatrix
+            {
+                ScaleX = 1,
+                ScaleY = -1,
+                TransY = height,
+                Persp2 = 1
+            },
+            SKEncodedOrigin.LeftTop => new SKMatrix
+            {
+                SkewX = 1,
+                SkewY = 1,
+                Persp2 = 1
+            },
+            SKEncodedOrigin.RightTop => new SKMatrix
+            {
+                SkewX = -1,
+                TransX = height,
+                SkewY = 1,
+                Persp2 = 1
+            },
+            SKEncodedOrigin.RightBottom => new SKMatrix
+            {
+                SkewX = -1,
+                TransX = height,
+                SkewY = -1,
+                TransY = width,
+                Persp2 = 1
+            },
+            SKEncodedOrigin.LeftBottom => new SKMatrix
+            {
+                SkewX = 1,
+                SkewY = -1,
+                TransY = width,
+                Persp2 = 1
+            },
+            _ => new SKMatrix
+            {
+                ScaleX = 1,
+                ScaleY = 1,
+                Persp2 = 1
+            }
+        };
     }
 
     private static async Task<byte[]> ReadAllBytesWithLimitAsync(

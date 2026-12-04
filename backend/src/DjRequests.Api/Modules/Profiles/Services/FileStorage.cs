@@ -1,14 +1,12 @@
-using System.Text.RegularExpressions;
 using DjRequests.Api.Modules.Profiles.Options;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace DjRequests.Api.Modules.Profiles.Services;
 
-public sealed partial class FileStorage : IFileStorage
+public sealed class FileStorage : IFileStorage
 {
     private readonly string _root;
-    private readonly string? _publicUrlBase;
     private readonly ILogger<FileStorage> _logger;
 
     public FileStorage(
@@ -22,9 +20,6 @@ public sealed partial class FileStorage : IFileStorage
             System.IO.Path.IsPathRooted(configured)
                 ? configured
                 : System.IO.Path.Combine(environment.ContentRootPath, configured));
-
-        var publicUrlBase = options.Value.PublicUrlBase?.Trim();
-        _publicUrlBase = string.IsNullOrEmpty(publicUrlBase) ? null : publicUrlBase.TrimEnd('/');
     }
 
     public async Task<string> SaveAsync(
@@ -34,7 +29,7 @@ public sealed partial class FileStorage : IFileStorage
     {
         Directory.CreateDirectory(_root);
 
-        var fileName = $"{Guid.NewGuid():N}{NormalizeExtension(extension)}";
+        var fileName = $"{Guid.NewGuid():N}{ProfilePhotoFileName.NormalizeExtension(extension)}";
         var physicalPath = System.IO.Path.Combine(_root, fileName);
 
         await File.WriteAllBytesAsync(physicalPath, content, cancellationToken);
@@ -66,19 +61,42 @@ public sealed partial class FileStorage : IFileStorage
 
     public string GetPublicUrl(string fileName)
     {
-        if (_publicUrlBase is not null)
-        {
-            return $"{_publicUrlBase}/{fileName}";
-        }
-
         return $"/api/profile-photos/{fileName}";
     }
 
-    public bool TryGetPhysicalPath(string fileName, out string physicalPath)
+    public Task<Stream?> OpenReadAsync(string fileName, CancellationToken cancellationToken = default)
+    {
+        if (!TryGetPhysicalPath(fileName, out var physicalPath) || !File.Exists(physicalPath))
+        {
+            return Task.FromResult<Stream?>(null);
+        }
+
+        try
+        {
+            Stream stream = new FileStream(
+                physicalPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 81920,
+                useAsync: true);
+            return Task.FromResult<Stream?>(stream);
+        }
+        catch (FileNotFoundException)
+        {
+            return Task.FromResult<Stream?>(null);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return Task.FromResult<Stream?>(null);
+        }
+    }
+
+    private bool TryGetPhysicalPath(string fileName, out string physicalPath)
     {
         physicalPath = string.Empty;
 
-        if (string.IsNullOrWhiteSpace(fileName) || !GeneratedFileNamePattern().IsMatch(fileName))
+        if (!ProfilePhotoFileName.IsValid(fileName))
         {
             return false;
         }
@@ -96,12 +114,4 @@ public sealed partial class FileStorage : IFileStorage
         physicalPath = candidate;
         return true;
     }
-
-    private static string NormalizeExtension(string extension)
-    {
-        return extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
-    }
-
-    [GeneratedRegex("^[a-f0-9]{32}\\.(jpg|png)$", RegexOptions.CultureInvariant)]
-    private static partial Regex GeneratedFileNamePattern();
 }

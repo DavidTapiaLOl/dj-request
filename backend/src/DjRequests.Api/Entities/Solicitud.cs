@@ -22,6 +22,8 @@ public class Solicitud
     [MaxLength(16)]
     public string Estado { get; set; } = "pendiente";
     
+    public bool IsHighlighted { get; set; }
+
     public Guid IdempotencyKey { get; set; }
     
     public long Version { get; set; } = 1;

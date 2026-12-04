@@ -8,6 +8,7 @@ public sealed record SolicitudResponse(
     string? GeneroNombre,
     string? Enlace,
     string Estado,
+    bool IsHighlighted,
     long Version,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt

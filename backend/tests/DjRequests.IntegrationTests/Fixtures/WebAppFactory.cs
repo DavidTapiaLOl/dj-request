@@ -69,7 +69,9 @@ public class WebAppFactory : WebApplicationFactory<Program>
         // sobreescribir la clave si necesita el worker.
         var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
         {
-            ["Retention:Enabled"] = "false"
+            ["Retention:Enabled"] = "false",
+            ["FileStorage:Provider"] = "Local",
+            ["ForwardedHeaders:Enabled"] = "false"
         };
         foreach (var pair in _settings)
         {

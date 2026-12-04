@@ -9,6 +9,7 @@ import {
   Pressable,
   StyleProp,
   TextStyle,
+  ViewStyle,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import {
@@ -20,16 +21,31 @@ import {
   typography,
 } from "../theme/theme";
 
-interface WebAutofillStyle extends TextStyle {
+interface WebTextInputStyle extends TextStyle {
   WebkitTextFillColor?: string;
   WebkitBoxShadow?: string;
+  outlineStyle?: "none";
+  outlineWidth?: number;
 }
 
-const webAutofillStyle: WebAutofillStyle | undefined =
+interface WebInputShellFocusStyle extends ViewStyle {
+  boxShadow?: string;
+}
+
+const webTextInputStyle: WebTextInputStyle | undefined =
   Platform.OS === "web"
     ? {
         WebkitTextFillColor: colors.textPrimary,
         WebkitBoxShadow: `0 0 0 1000px ${colors.surfaceRaised} inset`,
+        outlineStyle: "none",
+        outlineWidth: 0,
+      }
+    : undefined;
+
+const webInputShellFocusStyle: WebInputShellFocusStyle | undefined =
+  Platform.OS === "web"
+    ? {
+        boxShadow: `0 0 0 1px ${colors.primary}`,
       }
     : undefined;
 
@@ -56,6 +72,9 @@ interface AppTextFieldProps {
   multiline?: boolean;
   numberOfLines?: number;
   maxLength?: number;
+  leadingIconName?: React.ComponentProps<typeof Ionicons>["name"];
+  onClear?: () => void;
+  clearAccessibilityLabel?: string;
   style?: StyleProp<TextStyle>;
 }
 
@@ -82,10 +101,14 @@ export function AppTextField({
   multiline = false,
   numberOfLines,
   maxLength,
+  leadingIconName,
+  onClear,
+  clearAccessibilityLabel = "Limpiar campo",
   style,
 }: AppTextFieldProps) {
   const [focused, setFocused] = React.useState(false);
   const [passwordVisible, setPasswordVisible] = React.useState(false);
+  const inputRef = React.useRef<TextInput>(null);
   const showError = hasError || Boolean(errorText);
 
   const handleFocus = React.useCallback(() => {
@@ -113,9 +136,19 @@ export function AppTextField({
           multiline && styles.inputShellMultiline,
           showError && styles.inputError,
           focused && styles.inputFocused,
+          focused && webInputShellFocusStyle,
         ]}
       >
+        {leadingIconName ? (
+          <Ionicons
+            name={leadingIconName}
+            size={20}
+            color={focused ? colors.primary : colors.textSecondary}
+            style={styles.leadingIcon}
+          />
+        ) : null}
         <TextInput
+          ref={inputRef}
           value={value}
           onChangeText={onChangeText || onChange}
           onFocus={handleFocus}
@@ -125,11 +158,12 @@ export function AppTextField({
           placeholderTextColor={placeholderTextColor ?? colors.textSecondary}
           style={[
             styles.input,
+            leadingIconName && styles.inputWithLeadingIcon,
             showPasswordToggle && styles.inputWithPasswordToggle,
             multiline && styles.inputMultiline,
             style,
             styles.inputTextColor,
-            webAutofillStyle,
+            webTextInputStyle,
           ]}
           autoComplete={autoComplete}
           autoCapitalize={autoCapitalize}
@@ -141,6 +175,23 @@ export function AppTextField({
           maxLength={maxLength}
           accessibilityLabel={label}
         />
+        {onClear && value.length > 0 ? (
+          <Pressable
+            onPress={() => {
+              onClear();
+              inputRef.current?.focus();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={clearAccessibilityLabel}
+            hitSlop={4}
+            style={({ pressed }) => [
+              styles.trailingAction,
+              pressed && styles.passwordTogglePressed,
+            ]}
+          >
+            <Ionicons name="close-circle" size={20} color={colors.textSecondary} />
+          </Pressable>
+        ) : null}
         {showPasswordToggle ? (
           <Pressable
             onPress={() => setPasswordVisible((visible) => !visible)}
@@ -217,6 +268,12 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 0,
     borderBottomRightRadius: 0,
   },
+  inputWithLeadingIcon: {
+    paddingLeft: spacing.xs,
+  },
+  leadingIcon: {
+    marginLeft: spacing.lg,
+  },
   inputMultiline: {
     minHeight: 120,
     paddingTop: spacing.md,
@@ -227,6 +284,14 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   passwordToggle: {
+    width: layout.minTouchTarget,
+    height: layout.minTouchTarget,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: spacing.xs,
+    borderRadius: radius.control,
+  },
+  trailingAction: {
     width: layout.minTouchTarget,
     height: layout.minTouchTarget,
     alignItems: "center",

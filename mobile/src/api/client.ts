@@ -1,10 +1,13 @@
 import {
+  GenreInsightsResponse,
   MeResponse,
   PlaylistPageResponse,
   ProfilePhotoUpload,
   ProfileResponse,
+  RoomResponse,
   SolicitudPageResponse,
   SolicitudResponse,
+  SolicitudState,
   UpdateProfileRequest,
 } from "./dto";
 import * as Storage from "../auth/storage";
@@ -218,9 +221,14 @@ async function refreshTokens(): Promise<string> {
       const tokens = (await response.json()) as {
         accessToken: string;
         refreshToken: string;
+        expiresIn: number;
       };
 
-      await Storage.setTokens(tokens.accessToken, tokens.refreshToken);
+      await Storage.setTokens(
+        tokens.accessToken,
+        tokens.refreshToken,
+        tokens.expiresIn
+      );
       return tokens.accessToken;
     } catch (err) {
       clearTimeout(timeoutId);
@@ -245,14 +253,33 @@ async function refreshTokens(): Promise<string> {
 
 export { refreshTokens as refreshAuth };
 
-export async function loginApi(email: string, password: string): Promise<{ accessToken: string; refreshToken: string }> {
-  const result = await request<{ accessToken: string; refreshToken: string }>(
+export async function getRealtimeAccessToken(): Promise<string> {
+  const token = await Storage.getAccessToken();
+  const expiresAt = await Storage.getAccessTokenExpiresAt();
+  if (token && (!expiresAt || expiresAt > Date.now() + 30_000)) {
+    return token;
+  }
+
+  const refreshToken = await Storage.getRefreshToken();
+  if (refreshToken) {
+    return await refreshTokens();
+  }
+
+  throw new ApiError(401, "No hay sesión activa para conectar en tiempo real.");
+}
+
+export async function refreshRealtimeAccessToken(): Promise<string> {
+  return await refreshTokens();
+}
+
+export async function loginApi(email: string, password: string): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
+  const result = await request<{ accessToken: string; refreshToken: string; expiresIn: number }>(
     "POST",
     "/api/auth/login",
     { body: { email, password } }
   );
 
-  await Storage.setTokens(result.accessToken, result.refreshToken);
+  await Storage.setTokens(result.accessToken, result.refreshToken, result.expiresIn);
 
   return result;
 }
@@ -292,29 +319,72 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
 
 export async function listSolicitudes(
   roomId: string,
-  params?: { page?: number; pageSize?: number; estado?: string; generoId?: number }
+  params?: {
+    page?: number;
+    pageSize?: number;
+    search?: string;
+    estado?: SolicitudState;
+    generoId?: number;
+    highlightedOnly?: boolean;
+  }
 ): Promise<SolicitudPageResponse> {
   const queryParams = new URLSearchParams();
   if (params?.page) queryParams.set("page", String(params.page));
   if (params?.pageSize) queryParams.set("pageSize", String(params.pageSize));
+  if (params?.search) queryParams.set("search", params.search);
   if (params?.estado) queryParams.set("estado", params.estado);
-  if (params?.generoId) queryParams.set("generoId", String(params.generoId));
+  if (params?.generoId != null) queryParams.set("generoId", String(params.generoId));
+  if (params?.highlightedOnly) queryParams.set("highlightedOnly", "true");
 
   const qs = queryParams.toString();
   const path = `/api/rooms/${roomId}/requests${qs ? `?${qs}` : ""}`;
   return await request<SolicitudPageResponse>("GET", path);
 }
 
+export async function updateRoomMessage(
+  roomId: string,
+  message: string | null,
+  version: number
+): Promise<RoomResponse> {
+  return await request<RoomResponse>("PATCH", `/api/rooms/${roomId}/message`, {
+    body: { message, version },
+  });
+}
+
 export async function updateSolicitudState(
   roomId: string,
   solicitudId: string,
-  estado: string,
+  estado: SolicitudState,
   version: number
 ): Promise<SolicitudResponse> {
   return await request<SolicitudResponse>(
     "PATCH",
     `/api/rooms/${roomId}/requests/${solicitudId}`,
     { body: { estado, version } }
+  );
+}
+
+export async function updateSolicitudHighlight(
+  roomId: string,
+  solicitudId: string,
+  isHighlighted: boolean,
+  version: number
+): Promise<SolicitudResponse> {
+  return await request<SolicitudResponse>(
+    "PATCH",
+    `/api/rooms/${roomId}/requests/${solicitudId}/highlight`,
+    { body: { isHighlighted, version } }
+  );
+}
+
+// --- Preferencias del público (solo DJ) ---
+
+export async function getRoomGenreInsights(
+  roomId: string
+): Promise<GenreInsightsResponse> {
+  return await request<GenreInsightsResponse>(
+    "GET",
+    `/api/rooms/${roomId}/genre-insights`
   );
 }
 

@@ -1,0 +1,142 @@
+<app-admin-header section="DJs" />
+
+<main class="app-main page-enter">
+  <div class="page-heading">
+    <div>
+      <h1>DJs</h1>
+      <p>Consulta las cuentas registradas y revisa su perfil público.</p>
+    </div>
+
+    @if (store.loadedOnce() && !store.error()) {
+      <span class="summary-line">
+        {{ store.totalCount() }} {{ store.totalCount() === 1 ? 'DJ' : 'DJs' }}
+      </span>
+    }
+  </div>
+
+  <div class="toolbar" role="search">
+    <div class="field toolbar__search">
+      <label class="field__label" for="dj-search">Buscar</label>
+      <input
+        id="dj-search"
+        name="search"
+        type="search"
+        class="field__input"
+        [ngModel]="store.search()"
+        (ngModelChange)="onSearch($event)"
+        placeholder="Nombre, artista o correo"
+        autocomplete="off"
+        spellcheck="false"
+        maxlength="100"
+      >
+    </div>
+
+    <div class="field toolbar__filter">
+      <label class="field__label" for="dj-estado">Estado</label>
+      <select
+        id="dj-estado"
+        name="estado"
+        class="field__select"
+        [ngModel]="store.estado()"
+        (ngModelChange)="onEstado($event)"
+      >
+        <option value="">Todos</option>
+        <option value="activo">Activos</option>
+        <option value="suspendido">Suspendidos</option>
+      </select>
+    </div>
+  </div>
+
+  <section class="table-card" aria-label="Listado de DJs" [attr.aria-busy]="store.loading()">
+    @if (store.error(); as error) {
+      <div class="state-block" role="alert">
+        <h2>No se pudo cargar el listado</h2>
+        <p>{{ error.message }}</p>
+        <button
+          type="button"
+          class="button button--secondary button--small"
+          [disabled]="store.loading() || retrying()"
+          (click)="retry()"
+        >
+          Reintentar
+        </button>
+      </div>
+    } @else if (!store.loadedOnce()) {
+      <div class="state-block" role="status">
+        <span class="spinner" aria-hidden="true"></span>
+        <p>Cargando DJs…</p>
+      </div>
+    } @else if (store.items().length === 0) {
+      <div class="state-block">
+        <h2>{{ emptyTitle() }}</h2>
+        <p>{{ emptyMessage() }}</p>
+      </div>
+    } @else {
+      @if (store.loading()) {
+        <div class="inline-loading table-loading" role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          Actualizando…
+        </div>
+      }
+
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">DJ</th>
+              <th scope="col">Correo</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Alta</th>
+              <th scope="col"><span class="sr-only">Acciones</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (dj of store.items(); track dj.id) {
+              <tr>
+                <td>
+                  <a class="cell-name" [routerLink]="['/djs', dj.id]">{{ dj.artistName }}</a>
+                </td>
+                <td class="cell-email">{{ dj.email }}</td>
+                <td><app-state-badge [estado]="dj.estado" /></td>
+                <td class="cell-date">{{ formatDate(dj.createdAt) }}</td>
+                <td>
+                  <a
+                    class="button button--ghost button--small"
+                    [routerLink]="['/djs', dj.id]"
+                    [attr.aria-label]="'Ver detalle de ' + dj.artistName"
+                  >
+                    Ver detalle
+                  </a>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination">
+        <span class="pagination__info">
+          {{ rangeStart() }}–{{ rangeEnd() }} de {{ store.totalCount() }}
+        </span>
+        <div class="pagination__actions">
+          <button
+            type="button"
+            class="button button--ghost button--small"
+            [disabled]="store.page() <= 1 || store.loading()"
+            (click)="previousPage()"
+          >
+            Anterior
+          </button>
+          <button
+            type="button"
+            class="button button--ghost button--small"
+            [disabled]="!store.hasMore() || store.loading()"
+            (click)="nextPage()"
+          >
+            Siguiente
+          </button>
+        </div>
+      </div>
+    }
+  </section>
+</main>

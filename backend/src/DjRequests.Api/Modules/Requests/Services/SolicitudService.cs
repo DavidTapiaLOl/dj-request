@@ -1,6 +1,7 @@
 using DjRequests.Api.Entities;
 using DjRequests.Api.Modules.Common;
 using DjRequests.Api.Modules.Requests.Dtos;
+using DjRequests.Api.Modules.Realtime;
 using DjRequests.Api.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,7 +22,7 @@ public enum SolicitudCreateStatus
 
 public sealed record SolicitudCreateResult(
     SolicitudCreateStatus Status,
-    SolicitudResponse? Response,
+    GuestSolicitudResponse? Response,
     string? ErrorCode,
     string? ErrorMessage,
     int? RetryAfterSeconds
@@ -34,11 +35,19 @@ public sealed record SolicitudListResult(
     string? ErrorMessage
 );
 
+public sealed record GuestSolicitudListResult(
+    bool Success,
+    GuestSolicitudPageResponse? Page,
+    string? ErrorCode,
+    string? ErrorMessage
+);
+
 public sealed record SolicitudUpdateResult(
     bool Success,
     SolicitudResponse? Response,
     string? ErrorCode,
-    string? ErrorMessage
+    string? ErrorMessage,
+    bool Changed = false
 );
 
 public interface ISolicitudService
@@ -50,7 +59,7 @@ public interface ISolicitudService
         TimeProvider timeProvider,
         CancellationToken cancellationToken = default);
 
-    Task<SolicitudListResult> ListForGuestAsync(
+    Task<GuestSolicitudListResult> ListForGuestAsync(
         Guid roomId,
         string tokenHash,
         int page,
@@ -61,8 +70,10 @@ public interface ISolicitudService
     Task<SolicitudListResult> ListForDjAsync(
         Guid roomId,
         Guid djId,
+        string? search,
         string? estado,
         short? generoId,
+        bool highlightedOnly,
         int page,
         int pageSize,
         TimeProvider timeProvider,
@@ -75,11 +86,21 @@ public interface ISolicitudService
         UpdateSolicitudStateRequest request,
         TimeProvider timeProvider,
         CancellationToken cancellationToken = default);
+
+    Task<SolicitudUpdateResult> UpdateHighlightAsync(
+        Guid roomId,
+        Guid solicitudId,
+        Guid djId,
+        UpdateSolicitudHighlightRequest request,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class SolicitudService : ISolicitudService
 {
-    private static readonly string[] ValidStates = { "pendiente", "aceptada", "reproducida", "rechazada" };
+    public const int MaxSearchLength = 100;
+
+    public static readonly string[] ValidStates = ["pendiente", "aceptada", "reproducida", "rechazada"];
 
     private static readonly Dictionary<string, string[]> AllowedTransitions = new()
     {
@@ -88,10 +109,14 @@ public sealed class SolicitudService : ISolicitudService
     };
 
     private readonly DjRequestsDbContext _context;
+    private readonly IDjRoomRequestPublisher _publisher;
 
-    public SolicitudService(DjRequestsDbContext context)
+    public SolicitudService(
+        DjRequestsDbContext context,
+        IDjRoomRequestPublisher publisher)
     {
         _context = context;
+        _publisher = publisher;
     }
 
     public async Task<SolicitudCreateResult> CreateAsync(
@@ -170,11 +195,14 @@ public sealed class SolicitudService : ISolicitudService
         }
 
         // Validar género si se informa
+        string? generoNombre = null;
         if (request.GeneroId.HasValue)
         {
-            var generoExiste = await _context.Generos
-                .AnyAsync(g => g.Id == request.GeneroId.Value && g.Activo, cancellationToken);
-            if (!generoExiste)
+            generoNombre = await _context.Generos
+                .Where(g => g.Id == request.GeneroId.Value && g.Activo)
+                .Select(g => g.Nombre)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (generoNombre is null)
             {
                 return new SolicitudCreateResult(
                     SolicitudCreateStatus.ValidationFailed, null,
@@ -258,7 +286,7 @@ public sealed class SolicitudService : ISolicitudService
 
             if (mismoPayload)
             {
-                var replayResponse = BuildSolicitudResponse(existingSolicitud);
+                var replayResponse = BuildGuestSolicitudResponse(existingSolicitud);
                 return new SolicitudCreateResult(
                     SolicitudCreateStatus.IdempotentReplay, replayResponse, null, null, null);
             }
@@ -330,14 +358,17 @@ public sealed class SolicitudService : ISolicitudService
                 SolicitudCreateStatus.Conflict, null, null, "Conflicto de concurrencia. Intente de nuevo.", null);
         }
 
-        // Recargar con género para respuesta
-        await _context.Entry(solicitud).Reference(s => s.Genero).LoadAsync(cancellationToken);
-
-        var response = BuildSolicitudResponse(solicitud);
+        await _publisher.PublishAsync(
+            roomId,
+            solicitud.Id,
+            solicitud.Version,
+            RequestChangeKinds.Created,
+            CancellationToken.None);
+        var response = BuildGuestSolicitudResponse(solicitud, generoNombre);
         return new SolicitudCreateResult(SolicitudCreateStatus.Created, response, null, null, null);
     }
 
-    public async Task<SolicitudListResult> ListForGuestAsync(
+    public async Task<GuestSolicitudListResult> ListForGuestAsync(
         Guid roomId,
         string tokenHash,
         int page,
@@ -347,7 +378,7 @@ public sealed class SolicitudService : ISolicitudService
     {
         if (!PaginationValidation.TryValidate(page, pageSize, out var paginationError))
         {
-            return new SolicitudListResult(false, null, "Pagination", paginationError);
+            return new GuestSolicitudListResult(false, null, "Pagination", paginationError);
         }
 
         var now = timeProvider.GetUtcNow();
@@ -359,7 +390,7 @@ public sealed class SolicitudService : ISolicitudService
 
         if (session is null || session.RevokedAt is not null || now >= session.ExpiresAt)
         {
-            return new SolicitudListResult(false, null, "Unauthorized", "Credencial de invitado inválida.");
+            return new GuestSolicitudListResult(false, null, "Unauthorized", "Credencial de invitado inválida.");
         }
 
         var sala = await _context.Salas
@@ -369,7 +400,7 @@ public sealed class SolicitudService : ISolicitudService
 
         if (sala is null || sala.PurgeAt <= now || sala.Dj is null || sala.Dj.Estado != "activo")
         {
-            return new SolicitudListResult(false, null, "RoomNotFound", "Sala no encontrada.");
+            return new GuestSolicitudListResult(false, null, "RoomNotFound", "Sala no encontrada.");
         }
 
         // Todos los invitados de la sala ven el contenido de esa sala.
@@ -387,21 +418,23 @@ public sealed class SolicitudService : ISolicitudService
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        var pageResponse = new SolicitudPageResponse(
-            items.Select(BuildSolicitudResponse).ToList(),
+        var pageResponse = new GuestSolicitudPageResponse(
+            items.Select(item => BuildGuestSolicitudResponse(item)).ToList(),
             page,
             pageSize,
             totalCount,
             offset + items.Count < totalCount);
 
-        return new SolicitudListResult(true, pageResponse, null, null);
+        return new GuestSolicitudListResult(true, pageResponse, null, null);
     }
 
     public async Task<SolicitudListResult> ListForDjAsync(
         Guid roomId,
         Guid djId,
+        string? search,
         string? estado,
         short? generoId,
+        bool highlightedOnly,
         int page,
         int pageSize,
         TimeProvider timeProvider,
@@ -429,18 +462,28 @@ public sealed class SolicitudService : ISolicitudService
             .Where(s => s.SalaId == roomId)
             .Include(s => s.Genero);
 
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var pattern = PostgresLikePattern.ContainsLiteral(search);
+            query = query.Where(s =>
+                EF.Functions.ILike(s.Nombre, pattern, PostgresLikePattern.EscapeCharacter) ||
+                (s.Artista != null &&
+                 EF.Functions.ILike(s.Artista, pattern, PostgresLikePattern.EscapeCharacter)));
+        }
+
         if (!string.IsNullOrWhiteSpace(estado))
         {
-            var estadoTrimmed = estado.Trim().ToLowerInvariant();
-            if (ValidStates.Contains(estadoTrimmed))
-            {
-                query = query.Where(s => s.Estado == estadoTrimmed);
-            }
+            query = query.Where(s => s.Estado == estado);
         }
 
         if (generoId.HasValue)
         {
             query = query.Where(s => s.GeneroId == generoId.Value);
+        }
+
+        if (highlightedOnly)
+        {
+            query = query.Where(s => s.IsHighlighted);
         }
 
         var orderedQuery = query.OrderByDescending(s => s.CreatedAt).ThenBy(s => s.Id);
@@ -451,6 +494,11 @@ public sealed class SolicitudService : ISolicitudService
             .Skip((int)offset)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
+
+        if (sala.PurgeAt <= timeProvider.GetUtcNow())
+        {
+            return new SolicitudListResult(false, null, "RoomNotFound", "Sala no encontrada, ajena o caducada.");
+        }
 
         var pageResponse = new SolicitudPageResponse(
             items.Select(BuildSolicitudResponse).ToList(),
@@ -566,7 +614,108 @@ public sealed class SolicitudService : ISolicitudService
         }
 
         var response = BuildSolicitudResponse(solicitud);
-        return new SolicitudUpdateResult(true, response, null, null);
+        await _publisher.PublishAsync(
+            roomId,
+            solicitud.Id,
+            solicitud.Version,
+            RequestChangeKinds.StateChanged,
+            CancellationToken.None);
+        return new SolicitudUpdateResult(true, response, null, null, true);
+    }
+
+    public async Task<SolicitudUpdateResult> UpdateHighlightAsync(
+        Guid roomId,
+        Guid solicitudId,
+        Guid djId,
+        UpdateSolicitudHighlightRequest request,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken = default)
+    {
+        if (!request.IsHighlighted.HasValue)
+        {
+            return new SolicitudUpdateResult(false, null, "IsHighlighted", "El valor de destacado es obligatorio.");
+        }
+
+        if (request.Version <= 0)
+        {
+            return new SolicitudUpdateResult(false, null, "Version", "La versión debe ser un entero positivo.");
+        }
+
+        // Transacción con bloqueo: sala -> solicitud (mismo orden que el cambio de estado)
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+        var lockedSalas = await _context.Salas
+            .FromSqlRaw("SELECT * FROM salas WHERE id = {0} FOR UPDATE", roomId)
+            .ToListAsync(cancellationToken);
+
+        var sala = lockedSalas.SingleOrDefault();
+
+        if (sala is null || sala.DjId != djId)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new SolicitudUpdateResult(false, null, "RoomNotFound", "Sala no encontrada, ajena o caducada.");
+        }
+
+        var lockedSolicitudes = await _context.Solicitudes
+            .FromSqlRaw("SELECT * FROM solicitudes WHERE id = {0} FOR UPDATE", solicitudId)
+            .Include(s => s.Genero)
+            .ToListAsync(cancellationToken);
+
+        var solicitud = lockedSolicitudes.SingleOrDefault();
+
+        if (solicitud is null || solicitud.SalaId != roomId)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new SolicitudUpdateResult(false, null, "SolicitudNotFound", "Solicitud no encontrada.");
+        }
+
+        // La hora definitiva se toma después de adquirir ambos bloqueos.
+        var now = timeProvider.GetUtcNow();
+
+        if (sala.PurgeAt <= now)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new SolicitudUpdateResult(false, null, "RoomNotFound", "Sala no encontrada, ajena o caducada.");
+        }
+
+        // La versión se valida antes de comprobar si el cambio es un no-op.
+        if (solicitud.Version != request.Version)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new SolicitudUpdateResult(false, null, "VersionObsoleta", "La versión de la solicitud no coincide con la versión actual.");
+        }
+
+        var isHighlighted = request.IsHighlighted.Value;
+
+        if (solicitud.IsHighlighted == isHighlighted)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new SolicitudUpdateResult(true, BuildSolicitudResponse(solicitud), null, null, false);
+        }
+
+        solicitud.IsHighlighted = isHighlighted;
+        solicitud.Version = request.Version + 1;
+        solicitud.UpdatedAt = now;
+
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new SolicitudUpdateResult(false, null, "Concurrencia", "Conflicto de concurrencia. La solicitud fue modificada por otra operación.");
+        }
+
+        var response = BuildSolicitudResponse(solicitud);
+        await _publisher.PublishAsync(
+            roomId,
+            solicitud.Id,
+            solicitud.Version,
+            RequestChangeKinds.HighlightChanged,
+            CancellationToken.None);
+        return new SolicitudUpdateResult(true, response, null, null, true);
     }
 
     private static SolicitudResponse BuildSolicitudResponse(Solicitud s)
@@ -577,6 +726,25 @@ public sealed class SolicitudService : ISolicitudService
             s.Artista,
             s.GeneroId,
             s.Genero?.Nombre,
+            s.Enlace,
+            s.Estado,
+            s.IsHighlighted,
+            s.Version,
+            s.CreatedAt,
+            s.UpdatedAt
+        );
+    }
+
+    private static GuestSolicitudResponse BuildGuestSolicitudResponse(
+        Solicitud s,
+        string? generoNombre = null)
+    {
+        return new GuestSolicitudResponse(
+            s.Id,
+            s.Nombre,
+            s.Artista,
+            s.GeneroId,
+            generoNombre ?? s.Genero?.Nombre,
             s.Enlace,
             s.Estado,
             s.Version,

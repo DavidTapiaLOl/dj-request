@@ -334,6 +334,7 @@ export default function CreateScreen() {
 
               <AppButton
                 title="Crear sala"
+                appearance="neon"
                 onPress={onSubmit}
                 style={styles.createButton}
                 loading={isSubmitting}
@@ -359,11 +360,13 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
+    marginHorizontal: -spacing.lg,
   },
   scrollContent: {
     flexGrow: 1,
     justifyContent: "flex-start",
     alignItems: "center",
+    paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     paddingBottom: spacing.xxl,
   },

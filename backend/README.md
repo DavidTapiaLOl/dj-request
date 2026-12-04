@@ -26,13 +26,15 @@ ASP.NET Core **no** carga `.env` automáticamente. ConnectionStrings se leen des
 Las migraciones y su SQL de revisión ya fueron generados:
 - Migraciones DJ: `backend/src/DjRequests.Api/Persistence/Migrations/`
 - Migraciones admin: `backend/src/DjRequests.Api/Persistence/AdminMigrations/`
-- SQL de revisión: `backend/artifacts/InitialCore.sql`, `backend/artifacts/SalaVersionConcurrencyToken.sql`, `backend/artifacts/AddDjProfiles.sql`, `backend/artifacts/AddAdminIdentity.sql` y `backend/artifacts/AddAuditoriaAdmin.sql`
+- SQL de revisión: `backend/artifacts/InitialCore.sql`, `backend/artifacts/SalaVersionConcurrencyToken.sql`, `backend/artifacts/AddDjProfiles.sql`, `backend/artifacts/AddSolicitudHighlight.sql`, `backend/artifacts/AddRoomDjMessage.sql`, `backend/artifacts/AddAdminIdentity.sql` y `backend/artifacts/AddAuditoriaAdmin.sql`
 
 **Estado de las migraciones:**
 - `20261006034357_InitialCore` **ya fue aplicada** a `dj_requests` localmente por el usuario (confirmación: `Done.`). No volver a aplicarla ni modificarla.
 - `20261016003450_SalaVersionConcurrencyToken` y `20261108212801_AddDjProfiles` fueron generadas y, según confirmación del usuario, aplicadas localmente; este agente no las aplicó. `SalaVersionConcurrencyToken` es vacía (solo anota `version` como concurrency token y registra la migración).
+- `AddSolicitudHighlight` y `AddRoomDjMessage` fueron generadas y **no aplicadas** a `dj_requests`; revisar sus SQL en `backend/artifacts/` antes de aplicarlas.
 - `AddAdminIdentity` (contexto `AdminDbContext`, historial `__EFMigrationsHistory_Admin`) fue **generada pero no aplicada** a `dj_requests`. Revisar `backend/artifacts/AddAdminIdentity.sql` antes de aplicarla.
-- `AddAuditoriaAdmin` (contexto `AdminDbContext`) fue **generada pero no aplicada** a `dj_requests`. Crea `auditoria_admin`; revisar `backend/artifacts/AddAuditoriaAdmin.sql` antes de aplicarla. No hay seed, DDL duplicado en Docker ni migraciones automáticas al arrancar.
+- `AddAuditoriaAdmin` (contexto `AdminDbContext`) fue **generada pero no aplicada** a `dj_requests`. Crea `auditoria_admin`; revisar `backend/artifacts/AddAuditoriaAdmin.sql` antes de aplicarla.
+- `20261204225554_AddDataProtectionKeys` (contexto `DjRequestsDbContext`) fue **generada pero no aplicada** a `dj_requests`. Crea `data_protection_keys` para el key ring; no hay artefacto SQL separado. Revisar antes de aplicar. No hay seed, DDL duplicado en Docker ni migraciones automáticas al arrancar.
 
 Aplicar las migraciones admin (cuando el usuario lo decida, tras revisar el SQL):
 ```cmd
@@ -64,9 +66,30 @@ dotnet test backend\DjRequests.slnx --no-build
 
 **Si Docker no está disponible**: la fixture de tests no omite explícitamente; Testcontainers fallará al intentar inicializar el contenedor (sin falsificar aprobación). Ver resultado real.
 
-### 7. Health endpoints
+### 7. Preparacion de despliegue beta
+
+La guia completa esta en `../docs/DEPLOY_BETA.md`. Resumen:
+
+- La imagen se construye desde el `Dockerfile` de la raiz; escucha en `http://0.0.0.0:10000` y usa una sola instancia.
+- En produccion configurar `ConnectionStrings__DefaultConnection`, `Frontend__BaseUrl`, `DataProtection__ApplicationName=dj-requests`, `FileStorage__Provider=Supabase`, `Supabase__Url`, `Supabase__ServiceRoleKey`, `Supabase__StorageBucket=profile-photos` y `ForwardedHeaders__Enabled=true`. No commitear secretos.
+- Data Protection persiste el key ring en `data_protection_keys` (migracion `AddDataProtectionKeys`, no aplicada automaticamente). El certificado es opcional; sin el, las claves quedan sin cifrar en la tabla.
+- Aplicar migraciones de forma explicita con `dotnet run --project src\DjRequests.Api -- --migrate` o `dotnet ef database update --context ...`; nunca al arrancar.
+- El procesamiento de fotos usa `SkiaSharp` 4.159.0 con `SkiaSharp.NativeAssets.Linux.NoDependencies` 4.159.0, licencia MIT. `dotnet publish -c Release` y la imagen Docker no requieren licencia comercial ni secretos de build.
+
+### 8. Health endpoints
 - `GET /health/live` — 200 OK (proceso vivo)
 - `GET /health/ready` — Verifica conectividad DB (`SELECT 1`). Retorna 200 OK o 503 Service Unavailable. **No acredita** que el esquema esté aplicado.
+
+### 9. SignalR para solicitudes del DJ
+- Ruta: `/hubs/dj-rooms`; requiere bearer opaco de DJ y política `ActiveDj`.
+- Métodos: `SubscribeRoom(Guid roomId)` y `UnsubscribeRoom()`. El nombre de grupo nunca procede del cliente.
+- Evento: `RequestChanged({ roomId, requestId, version, kind })`, donde `kind` es `created`, `stateChanged` o `highlightChanged`.
+- El token por query `access_token` se admite solo bajo la ruta del hub para WebSocket/SSE de navegador. No registrar URLs completas; desplegar con HTTPS.
+- Orígenes: `Frontend:BaseUrl` y cada `Cors:AdditionalOrigins` se normalizan y aplican tanto a CORS como al `Origin` de WebSocket. No se usan comodines.
+- `DjConnectionRevalidation:Enabled=true` e `IntervalSeconds=60` revalidan conexiones largas; la expiración del ticket también cierra la conexión. La suspensión aborta conexiones después del commit.
+- Publicación best effort y post-commit: HTTP es la fuente de verdad. No hay entrega exactamente una vez, replay de eventos ni historial permanente.
+- Despliegue actual: una instancia de API. Registro/grupos son locales al proceso; no hay Redis/backplane.
+- Esta funcionalidad no requiere migración. Para las pruebas de transporte se usa `Microsoft.AspNetCore.SignalR.Client` 10.0.13 solo en el proyecto de tests.
 
 ## Auth Endpoints
 
@@ -312,7 +335,7 @@ Operación atómica: una sola conexión Npgsql y transacción compartida entre `
 
 Todos los endpoints de salas están bajo `/api/rooms`, requieren autenticación bearer (`Authorization: Bearer <accessToken>`) y la política `ActiveDj` (cuenta con `estado = "activo"`). Sin token → 401; cuenta suspendida → 403. Los errores de validación usan `ValidationProblemDetails`; los conflictos y no encontrados usan `ProblemDetails` (`application/problem+json`).
 
-**Endpoints:** `POST /api/rooms`, `GET /api/rooms`, `GET /api/rooms/{id}`, `PUT /api/rooms/{id}`, `PATCH /api/rooms/{id}/state`.
+**Endpoints:** `POST /api/rooms`, `GET /api/rooms`, `GET /api/rooms/{id}`, `PUT /api/rooms/{id}`, `PATCH /api/rooms/{id}/state`, `PATCH /api/rooms/{id}/message`.
 
 ### Contrato de fechas (startsAt, endsAt)
 
@@ -405,16 +428,32 @@ Cambia el estado de una sala propia.
 - Cambio de estado incrementa `version` y `updatedAt`; conserva fechas y `purgeAt`.
 - Mismo mecanismo de transacción + `FOR UPDATE` y revalidación que PUT. Versión obsoleta → 409.
 
+### PATCH /api/rooms/{id}/message
+Publica, edita o quita el mensaje visible para los invitados de una sala propia.
+
+**Request:**
+```json
+{ "message": "Última hora: cerramos a las 2:00.\n¡Gracias por venir!", "version": 3 }
+```
+
+- `message`: obligatorio como propiedad. Texto de hasta 300 unidades UTF-16 después de normalizar `CRLF`/`CR` a `LF` y `Trim()`; vacío o solo espacios se guarda como `null`. `null` explícito quita el mensaje. Propiedad omitida o tipo distinto de texto/null → 400.
+- `version`: obligatoria y entero positivo; obsoleta → 409.
+- Sala ajena, inexistente o purgada → 404. Se permite editar después de `endsAt` mientras `purgeAt > now`.
+- Mismo valor con versión válida → 200 sin incrementar `version` ni `updatedAt`. Un cambio real incrementa `version` una vez.
+- Respuesta 200: `RoomResponse` actualizado, incluido `djMessage`. Éxito y errores usan `Cache-Control: no-store`.
+- `PUT /api/rooms/{id}` y `PATCH /api/rooms/{id}/state` conservan el mensaje actual.
+
 ### Configuración Frontend (inviteUrl)
 ```json
 "Frontend": {
   "BaseUrl": "https://localhost:3000"
 }
 ```
-- `appsettings.json`: `https://localhost:3000` (producción, HTTPS).
-- `appsettings.Development.json`: `http://localhost:3000` (solo desarrollo).
-- No se deriva del header Host. QR fuera de alcance.
+- `appsettings.json`: `https://localhost:3000` es un placeholder seguro, no una URL pública operativa. Antes de publicar se debe sobrescribir con `Frontend__BaseUrl=https://<dominio-publico>` sin inventar ni commitear un dominio.
+- `appsettings.Development.json`: `http://localhost:4200` (solo desarrollo). La demo HTTP por IPv4 privada mantiene `Frontend:AllowHttpLan=true` según `docs/DEMO_LAN.md`.
+- No se deriva del header Host. El backend devuelve una sola `inviteUrl`; la app móvil usa ese mismo valor para QR, compartir, copiar y fallback manual.
 - **Validación al arrancar** (`IValidateOptions` + `ValidateOnStart`): la URL debe ser absoluta, sin credenciales, query ni fragmento; HTTPS obligatorio fuera de Development; HTTP solo en localhost/loopback durante Development. Configuración inválida → fallo claro al iniciar (la API no sirve peticiones).
+- Al pasar a un dominio HTTPS, actualizar también la configuración efectiva de despliegue y comprobar CORS/WebSocket, `/join/{codigo}`, Web Share y Clipboard en el origen público. No cambiar la URL LAN mientras siga siendo una demo local.
 - La zona horaria predeterminada `America/Mexico_City` se verifica al iniciar; si no está disponible en el sistema, la API no arranca.
 
 ### Límites de sesión (asignados por servidor)
@@ -475,11 +514,12 @@ X-Guest-Token: <guestToken>
 **Response 200:**
 ```json
 {
-  "room": { "id": "guid", "name": "Sala Test", "state": "abierta", "canReceiveRequests": false, … },
+  "room": { "id": "guid", "name": "Sala Test", "state": "abierta", "djMessage": "Última hora: cerramos a las 2:00.", "canReceiveRequests": false, … },
   "expiresAt": "2026-12-02T08:00:00Z"
 }
 ```
 
+- `djMessage` es `null` o texto plano del DJ; los invitados lo reciben solo desde su sala y no pueden modificarlo.
 - `canReceiveRequests` es `false` si la sala está `pausada`/`cerrada` (una sala pausada sigue siendo legible, solo deja de recibir).
 - `expiresAt` = `min(session.ExpiresAt, sala.EndsAt)`.
 
@@ -545,6 +585,47 @@ Listado paginado de playlists de la sala para su DJ (bearer + política `ActiveD
 - **200 OK** con `PlaylistPageResponse`: `{ "items": [...], "page", "pageSize", "totalCount", "hasMore" }`; orden `createdAt` descendente (`created_at`, `id`), `pageSize` 1–100.
 - **404**: sala inexistente, **de otro DJ** o ya purgada (`purge_at <= now`); dentro de la ventana de retención (tras `ends_at` y antes de `purge_at`) la sala sigue consultable.
 - **401/403**: sin token o sin política `ActiveDj`.
+
+---
+
+## Requests Endpoints del DJ
+
+### GET /api/rooms/{roomId}/requests
+
+Listado privado paginado para el DJ propietario, protegido por bearer y `ActiveDj`. Parámetros opcionales:
+
+- `page` (default 1) y `pageSize` (default 20, máximo 100).
+- `search`: se aplica `Trim`; vacío no filtra; máximo 100 caracteres. Coincidencia parcial sin distinguir mayúsculas sobre nombre de canción o artista. `%`, `_` y `\\` son texto literal, no comodines.
+- `estado`: `pendiente`, `aceptada`, `reproducida` o `rechazada`, normalizado con `Trim` y minúsculas. Un estado desconocido devuelve `400 ValidationProblemDetails` con clave `estado`.
+- `generoId`: filtro exacto preexistente por género de la solicitud.
+- `highlightedOnly=true`: limita a solicitudes con `isHighlighted=true`; se combina con los demás filtros.
+
+Los filtros se combinan en PostgreSQL antes de contar y paginar. Orden estable: `created_at DESC, id`; la respuesta conserva `{ items, page, pageSize, totalCount, hasMore }`. Una sala inexistente, ajena o purgada devuelve 404. Una sala finalizada todavía puede consultarse durante su ventana de retención. Este contrato no modifica `GET /api/guest/rooms/{roomId}/requests` ni las playlists. `SolicitudResponse` incluye `isHighlighted`; las respuestas de invitado (`GuestSolicitudResponse`/`GuestSolicitudPageResponse`) no lo incluyen.
+
+Ejemplo:
+
+```http
+GET /api/rooms/{roomId}/requests?page=1&pageSize=20&search=bailando&estado=aceptada
+Authorization: Bearer <accessToken>
+```
+
+### PATCH /api/rooms/{roomId}/requests/{solicitudId}/highlight
+
+Marca o desmarca una solicitud como destacada. Requiere bearer y política `ActiveDj`; solo el DJ propietario puede operar sobre solicitudes de su sala.
+
+```json
+{
+  "isHighlighted": true,
+  "version": 3
+}
+```
+
+- **200 OK** con `SolicitudResponse` actualizado. `isHighlighted` y `version` son obligatorios; un valor repetido con la versión actual devuelve 200 sin cambiar `version` ni `updatedAt`.
+- **400**: `isHighlighted` ausente o de tipo incorrecto, `version` ausente o no positiva.
+- **404**: sala inexistente, ajena o purgada; solicitud inexistente, ajena o purgada.
+- **409**: `version` distinta de la actual (conflicto de concurrencia); no se reintenta la escritura automáticamente.
+- **401/403**: sin token o sin política `ActiveDj`.
+- Éxito y errores responden `Cache-Control: no-store`. La operación bloquea sala→solicitud y revalida la retención tras los bloqueos; no altera cuotas, estados, preferencias de género ni el listado de invitados.
 
 ---
 

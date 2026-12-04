@@ -1,0 +1,21 @@
+:host {
+  display: block;
+}
+
+.cell-name {
+  color: var(--djr-text-primary);
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.cell-name:hover {
+  color: var(--djr-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.table-loading {
+  padding: var(--djr-space-3) var(--djr-space-4);
+  border-bottom: 1px solid var(--djr-border);
+}

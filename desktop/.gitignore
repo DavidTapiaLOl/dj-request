@@ -1,0 +1,7 @@
+/node_modules
+/dist
+/dist-electron
+/.angular
+/coverage
+/out-tsc
+npm-debug.log

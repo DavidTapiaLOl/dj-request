@@ -20,6 +20,7 @@ public class SolicitudMap : IEntityTypeConfiguration<Solicitud>
         builder.Property(e => e.GeneroId).HasColumnName("genero_id");
         builder.Property(e => e.Enlace).HasColumnName("enlace").HasMaxLength(2048);
         builder.Property(e => e.Estado).HasColumnName("estado").HasMaxLength(16).HasDefaultValue("pendiente").IsRequired();
+        builder.Property(e => e.IsHighlighted).HasColumnName("is_highlighted").HasDefaultValue(false).IsRequired();
         builder.Property(e => e.IdempotencyKey).HasColumnName("idempotency_key").IsRequired();
         builder.Property(e => e.Version).HasColumnName("version").HasDefaultValue(1).IsRequired();
         builder.Property(e => e.CreatedAt).HasColumnName("created_at").IsRequired();

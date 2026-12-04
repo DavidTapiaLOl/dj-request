@@ -21,6 +21,9 @@ public class Sala
     
     [MaxLength(64)]
     public string Timezone { get; set; } = "America/Mexico_City";
+
+    [MaxLength(300)]
+    public string? DjMessage { get; set; }
     
     public DateTimeOffset PurgeAt { get; set; }
     

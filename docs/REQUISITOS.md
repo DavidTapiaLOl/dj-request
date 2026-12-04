@@ -17,6 +17,11 @@ Aplicar estos valores como configuración inicial documentada; no atribuirlos al
 - Las fotos de perfil aceptan JPEG o PNG de hasta 5 MB, se validan por contenido, se redimensionan a un máximo de 2048 px y se publican sin metadatos. Los enlaces sociales deben ser HTTPS y pertenecer al dominio de la plataforma indicada; el servidor no descarga ni genera vistas previas.
 - Eliminar sala completa y contenido a las 168 horas del fin programado. Cerrar acceso público al terminar el evento; DJ puede consultar hasta la caducidad. No exportar ni conservar rankings musicales después.
 - Los administradores gestionan cuentas, estados y salud operativa; no reciben acceso automático a contenido musical privado.
+- El DJ ve en el detalle de su sala las preferencias del público: hasta cuatro géneros con más solicitudes de esa sala y la cantidad de solicitudes sin género. Se calcula bajo demanda desde las solicitudes existentes; cada solicitud cuenta una vez sin importar su estado, no se infiere género y las playlists no cuentan. No se conserva un ranking permanente.
+- El DJ puede buscar por nombre de canción o artista y filtrar por estado las solicitudes de una sala. Los criterios se aplican en servidor antes del conteo y la paginación; no alteran el listado de invitados, las playlists ni las preferencias globales de género de la sala.
+- El DJ puede destacar o quitar el destacado de sus solicitudes como marca privada e independiente del estado, y filtrar solo las destacadas combinándola con búsqueda y estado. La marca persiste entre sesiones y dispositivos, se elimina con la solicitud y no altera cuotas, conteos ni preferencias de género. Los invitados nunca reciben la marca ni pueden modificarla.
+- El DJ puede publicar un mensaje de hasta 300 caracteres por sala, visible para sus invitados junto con el estado de la sala. El mensaje se guarda como texto plano, conserva saltos de línea, se puede editar o quitar y sobrevive a cambios de estado y reprogramaciones. No se actualiza en tiempo real: los invitados lo ven al cargar o actualizar la sala. Nunca se interpreta como HTML.
+- El detalle móvil del DJ recibe invalidaciones SignalR de altas, cambios de estado y destacados de solicitudes. El canal es privado del propietario y la API HTTP continúa siendo la fuente de verdad; no hay polling periódico, push, sonido, vibración ni ejecución con la app cerrada.
 
 ## Criterios de aceptación transversales
 RF01 Registro/login DJ sin elevación a administrador.
@@ -30,6 +35,11 @@ RF08 Desconexión visible y recarga del estado desde API al reconectar.
 RF09 Administradores autenticados, sin alta pública; acciones auditadas.
 RF10 No hay audio, búsqueda externa ni importación de playlists.
 RF11 DJ consulta y edita su propio perfil; invitado con sesión válida consulta únicamente el perfil del DJ de su sala.
+RF12 Solo el DJ propietario consulta las preferencias por género de su sala; los invitados no las reciben y no se conserva un histórico musical.
+RF13 El DJ busca y filtra solicitudes propias sin mezclar salas, páginas o respuestas tardías; los totales corresponden a los criterios activos.
+RF14 Solo el DJ propietario marca o desmarca destacados; los invitados no reciben la marca ni tienen endpoint para modificarla, y un destacado no cambia el estado ni las cuotas.
+RF15 Solo el DJ propietario edita o quita el mensaje de su sala, con versión para evitar sobrescrituras; los invitados de esa sala lo reciben como texto plano y nunca pueden modificarlo.
+RF16 Con la sala enfocada y la app activa, una solicitud nueva se sincroniza automáticamente en la app del propietario; tras una desconexión se muestra el estado y se reconcilia por HTTP al reconectar, sin perder filtros ni páginas cargadas.
 
 ## Pendientes que no bloquean el esquema inicial
 Nombre comercial/dominio, proveedor de alojamiento, cuentas de tiendas, requisitos exactos de publicación, versiones de frontend y estrategia de autenticación/distribución móvil. Resolver antes de sus módulos, no inventar aprobaciones.

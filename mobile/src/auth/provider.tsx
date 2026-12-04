@@ -12,6 +12,7 @@ import {
   NetworkError,
 } from "../api/client";
 import { MeResponse } from "../api/dto";
+import { invalidateSessionGeneration } from "./sessionLifecycle";
 
 export type RestoreErrorType = "session_expired" | "network" | "generic";
 
@@ -71,6 +72,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       applyAuthenticatedUser(me);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        invalidateSessionGeneration();
         await storage.removeTokens();
         setLoginStatus("unauthenticated");
         setUser(null);
@@ -114,6 +116,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       } catch (err) {
         if (!cancelled) {
           if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            invalidateSessionGeneration();
             await storage.removeTokens();
             setLoginStatus("unauthenticated");
             setUser(null);
@@ -144,6 +147,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     setOnSessionRejected(() => {
+      invalidateSessionGeneration();
       storage.removeTokens().catch(() => {});
       setUser(null);
       setLoginStatus("unauthenticated");
@@ -161,6 +165,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const login = async (email: string, password: string) => {
     try {
+      invalidateSessionGeneration();
       await loginApi(email, password);
       const me = await getMe();
       applyAuthenticatedUser(me);
@@ -171,6 +176,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const register = async (email: string, password: string, artistName?: string) => {
     try {
+      invalidateSessionGeneration();
       const result = await registerApi(email, password, artistName ?? "");
       if (result.accessToken) {
         const me = await getMe();
@@ -190,6 +196,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const logout = async () => {
+    invalidateSessionGeneration();
     try {
       await storage.removeTokens();
       setUser(null);

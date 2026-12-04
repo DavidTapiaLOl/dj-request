@@ -163,6 +163,7 @@ public static class GuestEndpoints
             sala.StartsAt,
             sala.EndsAt,
             sala.Timezone,
+            sala.DjMessage,
             sala.Estado == "abierta" && now < sala.EndsAt && now < sala.PurgeAt,
             sala.MaxSolicitudesSesion,
             sala.MaxPlaylistsSesion,

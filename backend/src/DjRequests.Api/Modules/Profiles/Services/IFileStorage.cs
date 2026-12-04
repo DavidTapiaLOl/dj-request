@@ -8,5 +8,5 @@ public interface IFileStorage
 
     string GetPublicUrl(string fileName);
 
-    bool TryGetPhysicalPath(string fileName, out string physicalPath);
+    Task<Stream?> OpenReadAsync(string fileName, CancellationToken cancellationToken = default);
 }

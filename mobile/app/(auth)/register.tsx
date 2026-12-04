@@ -148,7 +148,7 @@ export default function RegisterScreen() {
           autoComplete="email"
           autoCapitalize="none"
           keyboardType="email-address"
-          placeholder="tu@correo.com"
+          placeholder="Correo electrónico"
           placeholderTextColor={colors.textSecondary}
           hasError={emailTouched && !!emailError}
           errorText={emailTouched ? emailError : null}
@@ -181,6 +181,7 @@ export default function RegisterScreen() {
 
         <AppButton
           title="Crear cuenta"
+          appearance="neon"
           onPress={onSubmit}
           variant="primary"
           loading={isSubmitting}

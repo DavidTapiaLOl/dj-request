@@ -282,6 +282,7 @@ export default function RoomsScreen() {
             <AppButton
               title="Crear sala"
               iconName="add"
+              appearance="neon"
               onPress={() => router.push("/(app)/create")}
               style={styles.createButton}
             />
@@ -342,6 +343,7 @@ export default function RoomsScreen() {
               <Text style={styles.emptyTitle}>Aún no tienes salas</Text>
               <AppButton
                 title="Crear mi primera sala"
+                appearance="neon"
                 onPress={() => router.push("/(app)/create")}
                 style={styles.emptyButton}
               />

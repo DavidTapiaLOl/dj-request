@@ -11,6 +11,7 @@ public sealed record RoomResponse(
     string Timezone,
     DateTimeOffset PurgeAt,
     long Version,
+    string? DjMessage,
     DateTimeOffset CreatedAt,
     DateTimeOffset? UpdatedAt,
     int MaxSolicitudesSesion,

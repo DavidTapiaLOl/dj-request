@@ -160,34 +160,23 @@ public static class ProfileEndpoints
         DjRequestsDbContext context,
         CancellationToken cancellationToken)
     {
-        if (!storage.TryGetPhysicalPath(fileName, out var physicalPath)
+        if (!ProfilePhotoFileName.IsValid(fileName)
             || !await context.PerfilesDj.AsNoTracking()
-                .AnyAsync(p => p.FotoNombreArchivo == fileName, cancellationToken)
-            || !File.Exists(physicalPath))
+                .AnyAsync(p => p.FotoNombreArchivo == fileName, cancellationToken))
         {
             return PhotoNotFound();
         }
 
-        var contentType = physicalPath.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-            ? "image/png"
-            : "image/jpeg";
+        var stream = await storage.OpenReadAsync(fileName, cancellationToken);
+        if (stream is null)
+        {
+            return PhotoNotFound();
+        }
 
         httpContext.Response.Headers.CacheControl = "no-store";
         httpContext.Response.Headers.XContentTypeOptions = "nosniff";
 
-        try
-        {
-            var bytes = await File.ReadAllBytesAsync(physicalPath, cancellationToken);
-            return Results.File(bytes, contentType);
-        }
-        catch (FileNotFoundException)
-        {
-            return PhotoNotFound();
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return PhotoNotFound();
-        }
+        return Results.Stream(stream, ProfilePhotoFileName.GetContentType(fileName));
     }
 
     private static IResult FileValidationProblem(string message)

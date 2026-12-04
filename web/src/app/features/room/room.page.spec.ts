@@ -29,6 +29,7 @@ function makeRoom(): RoomMinimal {
     startsAt: new Date(Date.now() - 3_600_000).toISOString(),
     endsAt: new Date(Date.now() + 3_600_000).toISOString(),
     timezone: 'America/Mexico_City',
+    djMessage: null,
     canReceiveRequests: true,
     maxSolicitudesSesion: 10,
     maxPlaylistsSesion: 2,
@@ -282,6 +283,76 @@ describe('RoomPage', () => {
     expect(component.djName()).toBeNull();
     expect(component.roomError()).toBeNull();
     expect(component.sessionExpired()).toBe(false);
+  });
+
+  it('exposes the DJ message and hides a blank one', async () => {
+    const room = makeRoom();
+    rooms.getRoom.mockReturnValueOnce(
+      of({ room: { ...room, djMessage: 'Hola a todos.\n\nDisfruten la noche.' }, expiresAt: room.endsAt }),
+    );
+    const component = createComponent();
+    await component.init();
+
+    expect(component.djMessage()).toBe('Hola a todos.\n\nDisfruten la noche.');
+
+    component.room.set({ ...room, djMessage: '   ' });
+
+    expect(component.djMessage()).toBeNull();
+  });
+
+  it('refreshes the DJ message without touching request drafts', async () => {
+    const component = createComponent();
+    await component.init();
+    component.form.controls.nombre.setValue('Borrador de canción');
+    component.setMode('playlist');
+    component.playlistForm.controls.enlace.setValue('https://ejemplo.com/borrador');
+
+    const room = makeRoom();
+    rooms.getRoom.mockReturnValueOnce(
+      of({ room: { ...room, djMessage: 'Mensaje actualizado.' }, expiresAt: room.endsAt }),
+    );
+    await component.refresh();
+
+    expect(component.djMessage()).toBe('Mensaje actualizado.');
+    expect(component.form.controls.nombre.value).toBe('Borrador de canción');
+    expect(component.playlistForm.controls.enlace.value).toBe('https://ejemplo.com/borrador');
+  });
+
+  it('ignores stale room and list responses after a newer refresh', async () => {
+    const component = createComponent();
+    await component.init();
+
+    const room = makeRoom();
+    const staleRoom = new Subject<{ room: RoomMinimal; expiresAt: string }>();
+    const latestRoom = new Subject<{ room: RoomMinimal; expiresAt: string }>();
+    const staleList = new Subject<SolicitudPage>();
+    const latestList = new Subject<SolicitudPage>();
+    rooms.getRoom
+      .mockReturnValueOnce(staleRoom.asObservable())
+      .mockReturnValueOnce(latestRoom.asObservable());
+    rooms.listRequests
+      .mockReturnValueOnce(staleList.asObservable())
+      .mockReturnValueOnce(latestList.asObservable());
+
+    const staleRefresh = component.refresh();
+    const latestRefresh = component.refresh();
+
+    latestRoom.next({ room: { ...room, djMessage: 'Mensaje nuevo' }, expiresAt: room.endsAt });
+    latestRoom.complete();
+    latestList.next(makePage([makeSolicitud('Reciente')]));
+    latestList.complete();
+    await latestRefresh;
+
+    staleRoom.next({ room: { ...room, djMessage: 'Mensaje viejo' }, expiresAt: room.endsAt });
+    staleRoom.complete();
+    staleList.next(makePage([makeSolicitud('Antigua')]));
+    staleList.complete();
+    await staleRefresh;
+
+    expect(component.djMessage()).toBe('Mensaje nuevo');
+    expect(component.items().map((item) => item.nombre)).toEqual(['Reciente']);
+    expect(component.loadingRoom()).toBe(false);
+    expect(component.loadingList()).toBe(false);
   });
 
   // --- Playlists ---

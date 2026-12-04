@@ -1,0 +1,24 @@
+:host {
+  display: block;
+}
+
+.notice {
+  margin: 0;
+  padding: var(--djr-space-3) var(--djr-space-4);
+  border: 1px solid color-mix(in srgb, var(--djr-warning) 55%, transparent);
+  border-radius: var(--djr-radius-control);
+  background: color-mix(in srgb, var(--djr-warning) 10%, var(--djr-surface));
+  color: var(--djr-warning);
+}
+
+.login-form .button[type="submit"] {
+  gap: var(--djr-space-2);
+  margin-top: var(--djr-space-2);
+}
+
+.login-card__footnote {
+  margin: 0;
+  color: var(--djr-text-secondary);
+  font-size: 0.8125rem;
+  text-align: center;
+}

@@ -37,6 +37,7 @@ Una fila opcional por DJ. El nombre artístico permanece en `djs.nombre_artistic
 | ends_at | timestamptz | Mayor que starts_at |
 | timezone | varchar(64) | Zona IANA validada en API; default America/Mexico_City |
 | purge_at | timestamptz | ends_at + 168 horas, calculado por servicio |
+| dj_message | varchar(300) nullable | Mensaje de texto plano del DJ; vacío normalizado a null |
 | max_solicitudes_sesion | integer | Default 10, CHECK > 0 |
 | max_playlists_sesion | integer | Default 2, CHECK > 0 |
 | intervalo_envio_segundos | integer | Default 30, CHECK >= 0 |
@@ -46,6 +47,7 @@ Una fila opcional por DJ. El nombre artístico permanece en `djs.nombre_artistic
 CHECK purge_at > ends_at; servicio y pruebas garantizan diferencia exacta de 168 horas. Cambiar ends_at y purge_at atómicamente. Version incrementa en toda modificación y sirve para detectar actualizaciones simultáneas.
 Índices: UNIQUE(codigo), (dj_id, created_at DESC), (purge_at). Código se genera con reintento ante colisión UNIQUE, nunca MAX+1 ni random predecible. QR se genera desde URL y código; no almacenar PNG.
 La autorización de envíos comprueba estado y reloj además de columnas: now < ends_at, now < purge_at, DJ activo. FK RESTRICT para DJ evita borrados masivos accidentales; eliminación de cuenta tendrá flujo explícito posterior.
+`dj_message` se normaliza en API (CRLF a LF, trim, máximo 300 unidades UTF-16); vacío se guarda como null. No se interpreta como HTML. Su edición usa la versión de la sala y se permite hasta `purge_at`, incluso después de `ends_at`. `PUT /salas/{id}` y el cambio de estado no lo borran.
 
 ## 3. sesiones_invitado
 id uuid PK; sala_id uuid FK salas(id) ON DELETE CASCADE; token_hash varchar(64) UNIQUE (SHA-256 hexadecimal de token aleatorio de al menos 256 bits); created_at, expires_at timestamptz; revoked_at timestamptz nullable; ultimo_envio_at timestamptz nullable.
@@ -68,13 +70,14 @@ Semilla propuesta: 1 Pop, 2 Rock, 3 Reguetón, 4 Regional mexicano, 5 Electróni
 | enlace | varchar(2048) nullable | HTTP/HTTPS validado en API |
 | estado | varchar(16) | pendiente, aceptada, reproducida, rechazada; default pendiente |
 | idempotency_key | uuid | Generada por cliente para cada intento lógico |
+| is_highlighted | boolean | Marca privada del DJ; NOT NULL default false |
 | version | bigint | Concurrency token, inicial 1 |
 | created_at / updated_at | timestamptz | UTC |
 
 FK(sala_id,sesion_id) → sesiones_invitado(sala_id,id) ON DELETE CASCADE impide cruzar sesiones/salas incluso por SQL. PostgreSQL permite cascadas desde sala por ambas rutas; inspeccionar migración y probar borrado real. No convertirla en FK simple a sesion_id.
 UNIQUE(sesion_id,idempotency_key) evita duplicar por reintento de red. Reintento con misma clave y mismo payload devuelve original sin consumir cuota; payload diferente devuelve conflicto. Rechazar claves inválidas. No UNIQUE(nombre), ni deduplicación automática por título.
 Índices: (sala_id,created_at,id) y (sala_id,estado,created_at,id), (genero_id). Usar los índices existentes para counts por sesión antes de añadir otros.
-DTO público incluye únicamente id, nombre, artista, género, enlace, estado y fecha. Se requiere sesión de esa sala para consultarlo. No filtrar playlists de una respuesta mezclada: consultas separadas.
+DTO público incluye únicamente id, nombre, artista, género, enlace, estado y fecha. Se requiere sesión de esa sala para consultarlo. No filtrar playlists de una respuesta mezclada: consultas separadas. `is_highlighted` es privado del DJ propietario: nunca se incluye en respuestas de invitado y se elimina con la solicitud por la cascada de la sala.
 
 ## 6. playlists_compartidas
 id uuid PK; sala_id uuid FK salas ON DELETE CASCADE; sesion_id uuid; nombre varchar(200) nullable; enlace varchar(2048) requerido/no vacío; idempotency_key uuid; created_at timestamptz.
@@ -86,12 +89,26 @@ Cuenta interna separada de DJs/invitados. `AdminDbContext` usa Identity en otro 
 Migración `AddAdminIdentity` generada y SQL de revisión en `backend/artifacts/AddAdminIdentity.sql`. **No aplicada a `dj_requests` por este agente**; debe revisarse y aplicarse explícitamente con `dotnet ef database update --context AdminDbContext ...`. No hay seed, roles ni passwords comunes en la migración. El alta es un procedimiento interno explícito: `dotnet run --project backend/src/DjRequests.Api -- --provision-admin`, con nombre, correo y contraseña solicitados de forma interactiva. No hay registro público de administradores. La política usa el esquema `AdminBearer`, distinto del bearer de DJs, y verifica cuenta activa y security stamp. Siguen pendientes segundo factor, auditoría, panels y revocación centralizada de refresh tokens.
 
 ## 8. auditoria_admin — migración generada, no aplicada a dj_requests
-id uuid PK; administrador_id uuid nullable FK a `admin_accounts("Id")` ON DELETE SET NULL; accion varchar(80) no vacío, tipo_recurso varchar(40) no vacío, recurso_id uuid nullable (referencia informativa, no FK a sala), resultado varchar(20) no vacío, created_at timestamptz. Índices por `created_at` y por (`administrador_id`, `created_at`). Checks `chk_auditoria_admin_accion_no_vacio`, `chk_auditoria_admin_tipo_recurso_no_vacio` y `chk_auditoria_admin_resultado_no_vacio`. Pertenece a `AdminDbContext` con historial `__EFMigrationsHistory_Admin`; no duplica tablas Identity. Migración `AddAuditoriaAdmin` generada y SQL de revisión en `backend/artifacts/AddAuditoriaAdmin.sql`; **no aplicada a `dj_requests` por este agente**. Registra solo transiciones efectivas de DJ (`DJ_Suspendido`/`DJ_Reactivado`) con administrador autenticado y `TimeProvider`; sin payload libre, títulos, enlaces, correos ni tokens. No hay consulta ni limpieza automática. Retención operativa separada propuesta de 90 días, pendiente de revisión antes de producción.
+id uuid PK; administrador_id uuid nullable FK a `admin_accounts("Id")` ON DELETE SET NULL; accion varchar(80) no vacío, tipo_recurso varchar(40) no vacío, recurso_id uuid nullable (referencia informativa, no FK a sala), resultado varchar(20) no vacío, created_at timestamptz. Índices por `created_at` y por (`administrador_id`, `created_at`). Checks `chk_auditoria_admin_accion_no_vacio`, `chk_auditoria_admin_tipo_recurso_no_vacio` y `chk_auditoria_admin_resultado_no_vacio`. Pertenece a `AdminDbContext` con historial `__EFMigrationsHistory_Admin`; no duplica tablas Identity. Migración `AddAuditoriaAdmin` generada y SQL de revisión en `backend/artifacts/AddAuditoriaAdmin.sql`; **no aplicada a `dj_requests` por este agente**. Confirmación del usuario: la migración fue aplicada localmente en `dj_requests`; la auditoría y las sesiones de invitado no se verificaron en esta tarea. Registra solo transiciones efectivas de DJ (`DJ_Suspendido`/`DJ_Reactivado`) con administrador autenticado y `TimeProvider`; sin payload libre, títulos, enlaces, correos ni tokens. No hay consulta ni limpieza automática. Retención operativa separada propuesta de 90 días, pendiente de revisión antes de producción.
 
 La suspensión/reactivación usa una sola conexión Npgsql y transacción compartida entre `DjRequestsDbContext` y un `AdminDbContext` creado ad hoc: bloquea DJ (`djs."Id"`) y salas (`salas.dj_id`) en ese orden, revalida `expectedEstado`, renueva el security stamp de Identity, revoca sesiones con `UPDATE sesiones_invitado SET revoked_at = @now WHERE revoked_at IS NULL AND sala_id IN (SELECT id FROM salas WHERE dj_id = @djId)` y escribe la auditoría. Sin transacciones distribuidas ni llamadas independientes a `SaveChanges`. Las solicitudes ya en ejecución antes de la suspensión pueden terminar su lógica, pero la transacción revoca sus sesiones.
 
+## 9. data_protection_keys — key ring de Data Protection
+
+Tabla creada por la migración `20261204225554_AddDataProtectionKeys` en el contexto `DjRequestsDbContext` (historial normal de DJs). **Generada y no aplicada a `dj_requests` por este agente.**
+
+| Columna | Tipo | Regla |
+|---|---|---|
+| id | integer | PK identity |
+| friendly_name | text nullable | Nombre amigable de la clave |
+| xml | text | Contenido XML de la clave |
+
+No contiene datos de usuarios ni tokens. La API usa `PersistKeysToDbContext<DjRequestsDbContext>()` con nombre de aplicación estable; el key ring debe sobrevivir a reinicios y no residir en disco efímero. Sin certificado configurado, el XML queda sin cifrar en la base: restringir acceso y valorar `DataProtection__CertificateBase64`/`CertificatePassword`. Borrar o recrear la tabla invalida tokens y cookies existentes. No hay rotación ni limpieza automática documentada todavía.
+
 ## Concurrencia, limpieza y límites
 Creación de contenido: transacción, bloquear sala para coordinar cierre/reprogramación/limpieza y sesión para cuota/intervalo. Orden de bloqueo consistente sala→sesión. Revalidar estado tras obtener bloqueo. Buscar idempotencia antes de consumir cuota. Cuenta total de solicitudes de sesión incluye rechazadas; no puede eludirse al cambiar estado.
+Las invalidaciones SignalR no añaden tablas ni migraciones. Se intentan únicamente tras confirmar la transacción; un rollback, replay idempotente o no-op de destacado no genera evento. No existe outbox ni historial musical de eventos: PostgreSQL y los endpoints HTTP siguen siendo la fuente de verdad.
+Destacado: transacción y bloqueo sala→solicitud, revalidar `purge_at` tras los bloqueos y comparar `version` antes del no-op. Misma versión y mismo valor no modifican `version` ni `updated_at`; un cambio real incrementa la versión una vez. El filtro `highlightedOnly` del listado privado se combina con los demás criterios antes del conteo y la paginación; no añade índice en esta migración.
 Worker implementado (`Modules/Retention`): en transacción corta, una sola consulta `SELECT ... ORDER BY purge_at, id LIMIT BatchSize FOR UPDATE SKIP LOCKED` selecciona y bloquea las salas con `purge_at <= now` disponibles (las bloqueadas se omiten y el escaneo sigue con las siguientes); revalida `purge_at` con el reloj bajo bloqueo y borra con `ExecuteDeleteAsync`. Las cascadas existentes eliminan sesiones, solicitudes y playlists; se preservan DJ, perfil, foto y géneros. Configuración `Retention` (`Enabled=false` por defecto, `IntervalMinutes=15`, `BatchSize=100`) validada al arranque; el worker drena mientras el lote venga completo y se borre al menos una sala, y las filas bloqueadas quedan para la siguiente pasada; errores se registran y esperan al siguiente intervalo. Reloj inyectable para pruebas. No conservar snapshots; no logs de contenido. Pendiente: mostrar elegibilidad de borrado claramente al DJ.
 
 ## Pruebas de aceptación del esquema
@@ -106,4 +123,6 @@ Worker implementado (`Modules/Retention`): en transacción corta, una sola consu
 Pruebas API cubiertas: acceso de otro DJ denegado (404), invitado no lee playlists (sin endpoint → 405), límite concurrente exacto (1×201 + 1×429), sala pausada no recibe (409) y a purge_at no hay acceso (404) aunque el worker esté detenido. Creación de playlist probada con idempotencia, cuota `max_playlists_sesion` e intervalo compartido con solicitudes.
 
 ## Migraciones y aplicación
-`InitialCore` contiene las entidades iniciales e Identity auxiliar. `AddDjProfiles` añade únicamente `perfiles_dj`, su restricción, índice y FK. Revisar los SQL de `backend/artifacts/` antes de aplicar a `dj_requests`; la generación del archivo no significa que la migración haya sido aplicada. No usar EnsureCreated ni borrar volúmenes para resolver fallas. Tests en base independiente; jamás drop sobre dj_requests. Verificar backup antes de cambios con datos relevantes.
+`InitialCore` contiene las entidades iniciales e Identity auxiliar. `AddDjProfiles` añade únicamente `perfiles_dj`, su restricción, índice y FK. `AddSolicitudHighlight` añade únicamente `solicitudes.is_highlighted` boolean NOT NULL default false; su SQL de revisión está en `backend/artifacts/AddSolicitudHighlight.sql` y **no se aplicó a `dj_requests` por este agente**. `AddRoomDjMessage` añade únicamente `salas.dj_message` varchar(300) nullable; su SQL está en `backend/artifacts/AddRoomDjMessage.sql` y **tampoco se aplicó a `dj_requests` por este agente**. Revisar los SQL de `backend/artifacts/` antes de aplicar a `dj_requests`; la generación del archivo no significa que la migración haya sido aplicada. No usar EnsureCreated ni borrar volúmenes para resolver fallas. Tests en base independiente; jamás drop sobre dj_requests. Verificar backup antes de cambios con datos relevantes.
+
+`AddDataProtectionKeys` añade únicamente `data_protection_keys`; no modifica tablas de negocio. Su aplicación es necesaria antes de arrancar una API con el key ring persistido. No hay SQL de revisión separado en `backend/artifacts/`; revisar la migración generada.

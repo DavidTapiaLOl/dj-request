@@ -1,0 +1,15 @@
+:host {
+  display: block;
+}
+
+.detail-back {
+  gap: var(--djr-space-2);
+}
+
+.detail-back::before {
+  content: "←";
+}
+
+.detail-section .form__error {
+  margin-top: var(--djr-space-3);
+}

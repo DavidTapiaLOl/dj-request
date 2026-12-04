@@ -3,6 +3,7 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { mapHttpError } from '../../core/api-error';
+import { resolveMediaUrl } from '../../core/api-config';
 import { GuestRoomService } from '../../core/guest-room.service';
 import { GuestSessionService } from '../../core/guest-session.service';
 import { DjProfile, GuestSession, SocialLinks } from '../../core/models';
@@ -29,6 +30,8 @@ export class DjProfilePage implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly sessions = inject(GuestSessionService);
   private readonly rooms = inject(GuestRoomService);
+
+  protected readonly resolveMediaUrl = resolveMediaUrl;
 
   readonly profile = signal<DjProfile | null>(null);
   readonly loading = signal(true);

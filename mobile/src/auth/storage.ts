@@ -4,10 +4,13 @@ import { Platform } from "react-native";
 const STORAGE_KEYS = {
   accessToken: "dj_access_token",
   refreshToken: "dj_refresh_token",
+  accessTokenExpiresAt: "dj_access_token_expires_at",
 };
 
 // Helper: obtener clave de almacenamiento según el entorno
-function getStorageKey(key: "accessToken" | "refreshToken"): string {
+function getStorageKey(
+  key: "accessToken" | "refreshToken" | "accessTokenExpiresAt"
+): string {
   return `${STORAGE_KEYS[key]}_${Platform.OS === "web" ? "web" : "native"}`;
 }
 
@@ -105,16 +108,46 @@ export async function getRefreshToken(): Promise<string | null> {
   }
 }
 
-export async function setTokens(accessToken: string, refreshToken: string): Promise<void> {
+export async function getAccessTokenExpiresAt(): Promise<number | null> {
   try {
+    const raw = Platform.OS === "web"
+      ? await webGetItem(getStorageKey("accessTokenExpiresAt"))
+      : await nativeGetItem(STORAGE_KEYS.accessTokenExpiresAt);
+    if (!raw) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setTokens(
+  accessToken: string,
+  refreshToken: string,
+  expiresInSeconds?: number
+): Promise<void> {
+  try {
+    const expiresAt = expiresInSeconds && expiresInSeconds > 0
+      ? String(Date.now() + expiresInSeconds * 1000)
+      : null;
     if (Platform.OS === "web") {
       // Entorno web: usar sessionStorage (temporal, por duración de pestaña)
       await webSetItem(getStorageKey("accessToken"), accessToken);
       await webSetItem(getStorageKey("refreshToken"), refreshToken);
+      if (expiresAt) {
+        await webSetItem(getStorageKey("accessTokenExpiresAt"), expiresAt);
+      } else {
+        await webRemoveItem(getStorageKey("accessTokenExpiresAt"));
+      }
     } else {
       // Entorno nativo: usar SecureStore
       await nativeSetItem(STORAGE_KEYS.accessToken, accessToken);
       await nativeSetItem(STORAGE_KEYS.refreshToken, refreshToken);
+      if (expiresAt) {
+        await nativeSetItem(STORAGE_KEYS.accessTokenExpiresAt, expiresAt);
+      } else {
+        await nativeRemoveItem(STORAGE_KEYS.accessTokenExpiresAt);
+      }
     }
     // NO logar tokens en consola
   } catch (error) {
@@ -128,9 +161,11 @@ export async function removeTokens(): Promise<void> {
     if (Platform.OS === "web") {
       await webRemoveItem(getStorageKey("accessToken"));
       await webRemoveItem(getStorageKey("refreshToken"));
+      await webRemoveItem(getStorageKey("accessTokenExpiresAt"));
     } else {
       await nativeRemoveItem(STORAGE_KEYS.accessToken);
       await nativeRemoveItem(STORAGE_KEYS.refreshToken);
+      await nativeRemoveItem(STORAGE_KEYS.accessTokenExpiresAt);
     }
   } catch (error) {
     console.error("Error removing tokens:", error);

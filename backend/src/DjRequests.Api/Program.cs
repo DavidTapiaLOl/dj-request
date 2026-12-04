@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading.RateLimiting;
 using DjRequests.Api.Entities;
 using DjRequests.Api.Modules.Accounts.Endpoints;
@@ -21,6 +23,7 @@ using DjRequests.Api.Modules.Profiles.Options;
 using DjRequests.Api.Modules.Profiles.Services;
 using DjRequests.Api.Modules.Requests.Endpoints;
 using DjRequests.Api.Modules.Requests.Services;
+using DjRequests.Api.Modules.Realtime;
 using DjRequests.Api.Modules.Retention.Options;
 using DjRequests.Api.Modules.Retention.Services;
 using DjRequests.Api.Modules.Rooms.Options;
@@ -29,9 +32,11 @@ using DjRequests.Api.Modules.Rooms.Endpoints;
 using DjRequests.Api.Persistence;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -40,10 +45,90 @@ using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// El navegador puede transportar el bearer del hub en query string. Evitar que
+// los logs de ciclo de petición registren URLs completas con esa credencial.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+
 builder.Services.AddDbContext<DjRequestsDbContext>(options =>
 {
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"));
 });
+
+// El key ring debe sobrevivir a reinicios y despliegues. En Render el disco es
+// efímero, por lo que se persiste en PostgreSQL con una identidad estable.
+var dataProtectionApplicationName = builder.Configuration["DataProtection:ApplicationName"];
+if (string.IsNullOrWhiteSpace(dataProtectionApplicationName))
+{
+    dataProtectionApplicationName = "dj-requests";
+}
+
+var dataProtectionBuilder = builder.Services.AddDataProtection()
+    .SetApplicationName(dataProtectionApplicationName)
+    .PersistKeysToDbContext<DjRequestsDbContext>();
+
+var dataProtectionCertificateBase64 = builder.Configuration["DataProtection:CertificateBase64"];
+if (!string.IsNullOrWhiteSpace(dataProtectionCertificateBase64))
+{
+    try
+    {
+        var certificate = X509CertificateLoader.LoadPkcs12(
+            Convert.FromBase64String(dataProtectionCertificateBase64),
+            builder.Configuration["DataProtection:CertificatePassword"]);
+        dataProtectionBuilder.ProtectKeysWithCertificate(certificate);
+    }
+    catch (Exception ex) when (ex is FormatException or System.Security.Cryptography.CryptographicException)
+    {
+        throw new InvalidOperationException(
+            "DataProtection:CertificateBase64 o DataProtection:CertificatePassword no son válidos.", ex);
+    }
+}
+
+var forwardedHeadersEnabled = builder.Configuration.GetValue<bool>("ForwardedHeaders:Enabled");
+if (forwardedHeadersEnabled)
+{
+    var forwardLimit = builder.Configuration.GetValue<int?>("ForwardedHeaders:ForwardLimit") ?? 1;
+    if (forwardLimit <= 0)
+    {
+        throw new InvalidOperationException("ForwardedHeaders:ForwardLimit debe ser mayor que 0.");
+    }
+
+    var knownProxies = builder.Configuration
+        .GetSection("ForwardedHeaders:KnownProxies")
+        .Get<string[]>() ?? Array.Empty<string>();
+    var knownNetworks = builder.Configuration
+        .GetSection("ForwardedHeaders:KnownNetworks")
+        .Get<string[]>() ?? Array.Empty<string>();
+
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = forwardLimit;
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+
+        foreach (var rawProxy in knownProxies)
+        {
+            if (!IPAddress.TryParse(rawProxy, out var proxy))
+            {
+                throw new InvalidOperationException(
+                    $"ForwardedHeaders:KnownProxies contiene una IP no válida: {rawProxy}.");
+            }
+
+            options.KnownProxies.Add(proxy);
+        }
+
+        foreach (var rawNetwork in knownNetworks)
+        {
+            if (!System.Net.IPNetwork.TryParse(rawNetwork, out var network))
+            {
+                throw new InvalidOperationException(
+                    $"ForwardedHeaders:KnownNetworks contiene una red no válida: {rawNetwork}.");
+            }
+
+            options.KnownIPNetworks.Add(network);
+        }
+    });
+}
 
 builder.Services.AddProblemDetails();
 
@@ -80,6 +165,22 @@ builder.Services.AddAuthentication(options =>
     {
         options.BearerTokenExpiration = TimeSpan.FromMinutes(15);
         options.RefreshTokenExpiration = TimeSpan.FromDays(7);
+        options.Events.OnMessageReceived = context =>
+        {
+            if (!context.HttpContext.Request.Path.StartsWithSegments(
+                    DjRoomsHub.Path,
+                    StringComparison.OrdinalIgnoreCase)
+                || context.Request.Headers.Authorization.Count != 0
+                || !context.Request.Query.TryGetValue("access_token", out var values)
+                || values.Count != 1
+                || string.IsNullOrWhiteSpace(values[0]))
+            {
+                return Task.CompletedTask;
+            }
+
+            context.Token = values[0];
+            return Task.CompletedTask;
+        };
     });
 
 builder.Services.AddOptions<BearerTokenOptions>(IdentityConstants.BearerScheme)
@@ -108,14 +209,48 @@ var additionalExpoOrigins = builder.Configuration
     .Get<string[]>()
     ?? Array.Empty<string>();
 
+static string? NormalizeOrigin(string? rawOrigin)
+{
+    if (string.IsNullOrWhiteSpace(rawOrigin)
+        || !Uri.TryCreate(rawOrigin.Trim(), UriKind.Absolute, out var uri)
+        || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+    {
+        return null;
+    }
+
+    return uri.GetLeftPart(UriPartial.Authority);
+}
+
+var allowedClientOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+if (builder.Environment.IsDevelopment())
+{
+    allowedClientOrigins.Add("http://localhost:8081");
+}
+
+foreach (var origin in additionalExpoOrigins)
+{
+    var normalized = NormalizeOrigin(origin);
+    if (normalized is not null)
+    {
+        allowedClientOrigins.Add(normalized);
+    }
+}
+
+var configuredFrontendOrigin = NormalizeOrigin(
+    builder.Configuration.GetSection(FrontendUrlOptions.SectionName).GetValue<string>("BaseUrl"));
+if (configuredFrontendOrigin is not null)
+{
+    allowedClientOrigins.Add(configuredFrontendOrigin);
+}
+
 builder.Services.AddCors(options =>
     {
-        options.AddPolicy("ExpoDevelopment", policy =>
+        options.AddPolicy("ExplicitClients", policy =>
         {
             policy
-                .WithOrigins(["http://localhost:8081", .. additionalExpoOrigins])
+                .WithOrigins(allowedClientOrigins.ToArray())
                 .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-                .WithHeaders("Content-Type", "Authorization")
+                .WithHeaders("Content-Type", "Authorization", "X-Requested-With", "X-SignalR-User-Agent")
                 .WithExposedHeaders("Retry-After");
         });
     });
@@ -226,7 +361,17 @@ builder.Services.AddSingleton<IRoomCodeGenerator, RoomCodeGenerator>();
 builder.Services.AddSingleton<IGuestTokenGenerator, GuestTokenGenerator>();
 builder.Services.AddScoped<IGuestSessionService, GuestSessionService>();
 builder.Services.AddScoped<ISolicitudService, SolicitudService>();
+builder.Services.AddScoped<IGenreInsightsService, GenreInsightsService>();
 builder.Services.AddScoped<IPlaylistService, PlaylistService>();
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<DjConnectionRegistry>();
+builder.Services.AddSingleton<IDjRoomRequestPublisher, DjRoomRequestPublisher>();
+builder.Services.AddOptions<DjConnectionRevalidationOptions>()
+    .Bind(builder.Configuration.GetSection(DjConnectionRevalidationOptions.SectionName))
+    .Validate(options => options.IntervalSeconds > 0,
+        "DjConnectionRevalidation:IntervalSeconds debe ser mayor que 0.")
+    .ValidateOnStart();
+builder.Services.AddHostedService<DjConnectionRevalidationWorker>();
 
 builder.Services.AddOptions<FileStorageOptions>()
     .Bind(builder.Configuration.GetSection(FileStorageOptions.SectionName))
@@ -235,7 +380,42 @@ builder.Services.AddOptions<FileStorageOptions>()
     .Validate(o => o.MaxDimensionPx >= 256, "FileStorage:MaxDimensionPx debe ser al menos 256.")
     .Validate(o => o.MaxSourcePixels > 0, "FileStorage:MaxSourcePixels debe ser positivo.")
     .ValidateOnStart();
-builder.Services.AddSingleton<IFileStorage, FileStorage>();
+
+var fileStorageProvider = builder.Configuration.GetValue<string>("FileStorage:Provider");
+if (string.IsNullOrWhiteSpace(fileStorageProvider))
+{
+    fileStorageProvider = FileStorageOptions.LocalProvider;
+}
+
+if (string.Equals(fileStorageProvider, FileStorageOptions.SupabaseProvider, StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddOptions<SupabaseStorageOptions>()
+        .Bind(builder.Configuration.GetSection(SupabaseStorageOptions.SectionName))
+        .Validate(
+            o => Uri.TryCreate(o.Url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps,
+            "Supabase:Url debe ser una URL HTTPS absoluta.")
+        .Validate(o => !string.IsNullOrWhiteSpace(o.ServiceRoleKey), "Supabase:ServiceRoleKey es obligatorio.")
+        .Validate(o => !string.IsNullOrWhiteSpace(o.StorageBucket), "Supabase:StorageBucket es obligatorio.")
+        .Validate(o => o.TimeoutSeconds > 0, "Supabase:TimeoutSeconds debe ser positivo.")
+        .ValidateOnStart();
+
+    builder.Services.AddHttpClient<IFileStorage, SupabaseFileStorage>((services, client) =>
+    {
+        var options = services.GetRequiredService<IOptions<SupabaseStorageOptions>>().Value;
+        client.BaseAddress = new Uri($"{options.Url.TrimEnd('/')}/");
+        client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
+    });
+}
+else if (string.Equals(fileStorageProvider, FileStorageOptions.LocalProvider, StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddSingleton<IFileStorage, FileStorage>();
+}
+else
+{
+    throw new InvalidOperationException(
+        $"FileStorage:Provider debe ser '{FileStorageOptions.LocalProvider}' o '{FileStorageOptions.SupabaseProvider}'.");
+}
+
 builder.Services.AddScoped<IProfileService, ProfileService>();
 
 builder.Services.AddOptions<RetentionOptions>()
@@ -262,13 +442,16 @@ builder.Services.AddEndpointsApiExplorer();
 
 var app = builder.Build();
 
+if (forwardedHeadersEnabled)
+{
+    app.UseForwardedHeaders();
+}
+
 app.UseRouting();
+app.UseEndpointNoStore();
 app.UseAdminAuthNoStore();
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseCors("ExpoDevelopment");
-}
+app.UseCors("ExplicitClients");
 
 app.UseGuestSessionValidation();
 
@@ -316,6 +499,32 @@ app.Use(async (context, next) =>
     });
 });
 
+app.Use(async (context, next) =>
+{
+    if (context.WebSockets.IsWebSocketRequest
+        && context.Request.Path.StartsWithSegments(DjRoomsHub.Path, StringComparison.OrdinalIgnoreCase)
+        && context.Request.Headers.TryGetValue("Origin", out var originHeaders))
+    {
+        var rawOrigin = originHeaders.Count == 1 ? originHeaders[0] : null;
+        var normalizedOrigin = NormalizeOrigin(rawOrigin);
+        var requestOrigin = NormalizeOrigin($"{context.Request.Scheme}://{context.Request.Host.Value}");
+
+        var allowed = normalizedOrigin is not null
+            && (allowedClientOrigins.Contains(normalizedOrigin)
+                || (requestOrigin is not null
+                    && string.Equals(normalizedOrigin, requestOrigin, StringComparison.OrdinalIgnoreCase)));
+
+        if (!allowed)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.Headers.CacheControl = NoStoreResults.CacheControlValue;
+            return;
+        }
+    }
+
+    await next();
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -327,8 +536,17 @@ app.MapAdminDjEndpoints();
 app.MapRoomEndpoints();
 app.MapGuestEndpoints();
 app.MapSolicitudEndpoints();
+app.MapGenreInsightsEndpoints();
 app.MapPlaylistEndpoints();
 app.MapProfileEndpoints();
+app.MapHub<DjRoomsHub>(DjRoomsHub.Path, options =>
+        options.CloseOnAuthenticationExpiration = true)
+    .WithNoStore();
+
+if (MigrationCommand.IsRequested(args))
+{
+    return await MigrationCommand.RunAsync(app.Services);
+}
 
 if (AdminProvisioningCommand.IsRequested(args))
 {

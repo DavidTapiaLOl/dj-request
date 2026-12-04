@@ -1,6 +1,6 @@
 # Web de invitados (Angular)
 
-Aplicación web para invitados de DJ Requests. Permite entrar con el código de la sala (o con el enlace/QR), enviar una canción y ver todas las solicitudes de esa sala. No incluye registro, login, votos, edición de solicitudes ajenas ni playlists.
+Aplicación web para invitados de DJ Requests. Permite entrar con el código de la sala (o con el enlace/QR), ver el mensaje del DJ, enviar una canción y ver todas las solicitudes de esa sala. No incluye registro, login, votos, edición de solicitudes ajenas ni playlists.
 
 ## Requisitos
 
@@ -42,7 +42,15 @@ npm test -- --watch=false
 ```
 
 - Build: `dist/dj-requests-web`.
-- Pruebas: Vitest, 7 archivos y 29 pruebas (bienvenida, ingreso manual/por enlace, sesión por sala, formulario, normalización, idempotencia, cuota, paginación y perfil del DJ).
+- Pruebas: Vitest, 8 archivos y 56 pruebas (bienvenida, ingreso manual/por enlace, sesión por sala, formulario, normalización, idempotencia, cuota, paginación, perfil del DJ, mensaje del DJ y descarte de respuestas antiguas).
+
+## Produccion (Cloudflare Pages)
+
+- Directorio raiz: `web`. Build: `npm ci && npm run build`. Salida: `dist/dj-requests-web/browser`.
+- Variable `DJ_REQUESTS_API_BASE` con la URL HTTPS de la API. El `postbuild` escribe `runtime-config.js`; no se incrusta la URL en el bundle.
+- `public/_redirects` mantiene las rutas de la SPA. `public/_headers` aplica CSP y cabeceras de seguridad; sustituir `https://API_DOMAIN_PLACEHOLDER` por el dominio real de la API antes de publicar.
+- La API debe permitir el origen exacto de Pages en `Frontend:BaseUrl`/`Cors:AdditionalOrigins`; no usar comodines.
+- Guia completa: `../docs/DEPLOY_BETA.md`.
 
 ## Rutas
 
@@ -67,7 +75,7 @@ La identidad visual usa la marca de `../docs/brand/dj-requests-mark.svg` y las r
 ## API utilizada
 
 - `POST /api/guest-sessions`
-- `GET /api/guest/rooms/{roomId}`
+- `GET /api/guest/rooms/{roomId}` (incluye `room.djMessage`)
 - `GET /api/guest/rooms/{roomId}/dj`
 - `POST /api/guest/rooms/{roomId}/requests`
 - `GET /api/guest/rooms/{roomId}/requests?page&pageSize`
@@ -76,5 +84,5 @@ La identidad visual usa la marca de `../docs/brand/dj-requests-mark.svg` y las r
 ## Límites conocidos
 
 - El enlace/QR usa `http://localhost:4200/join/CODIGO`; `localhost` no es accesible desde otro teléfono. La configuración LAN queda pendiente y no se desactivaron los validadores de seguridad.
-- No hay WebSockets ni polling: la lista se actualiza con "Actualizar" y "Cargar más".
+- No hay WebSockets ni polling: la lista y el mensaje del DJ se actualizan con "Actualizar" y "Cargar más". El mensaje se muestra solo si tiene contenido y conserva sus saltos de línea.
 - No hay despliegue de producción configurado para esta aplicación.

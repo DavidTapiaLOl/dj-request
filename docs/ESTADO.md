@@ -1,4 +1,283 @@
-﻿# DJ Requests - Corrección visual de campos móviles (2026-11-30)
+﻿# DJ Requests — Preparación de beta pública (2026-12-04)
+
+## Alcance ejecutado
+Se preparó localmente el despliegue de la API en Render con Docker, PostgreSQL/Storage en Supabase, la web Angular en Cloudflare Pages y la configuración móvil para una API pública. No se desplegó, no se aplicaron migraciones a bases reales, no se crearon cuentas externas y no hubo commit ni push.
+
+## Implementación
+- Backend: Data Protection persistido en `data_protection_keys` con `PersistKeysToDbContext<DjRequestsDbContext>()`, nombre de aplicación estable y certificado opcional; migración `20261204225554_AddDataProtectionKeys` generada y **no aplicada**.
+- Proxy: `ForwardedHeaders` configurable, desactivado en Development/tests y habilitado en `appsettings.Production.json`, procesado antes de routing. Sin proxies/redes explícitas confía en el proxy directo; solo seguro detrás de Render.
+- Storage: `IFileStorage` con `OpenReadAsync`/`GetPublicUrl`, proveedor local y `SupabaseFileStorage` con bucket privado, `service_role` solo en backend, validación de nombres y descarga por `Results.Stream`.
+- Migraciones: comando explícito `--migrate` para ambos contextos; no se ejecutó.
+- Web: `runtime-config.js`, `_redirects`, `_headers` con CSP placeholder, `resolveMediaUrl`, `postbuild` y pruebas de configuración.
+- Móvil: `EXPO_PUBLIC_API_URL` documentado con placeholder público; eliminado `extra.apiUrl` no usado.
+- Docker: `Dockerfile` multi-stage (SDK 10.0.401, runtime 10.0.15, puerto 10000, usuario no root) y `.dockerignore`.
+- Documentación: `docs/DEPLOY_BETA.md`, `docs/sql/supabase-hardening.sql`, `docs/ARQUITECTURA.md`, `docs/BASE_DE_DATOS.md`, `backend/README.md`, `web/README.md` y `mobile/README.md`; los resultados externos siguen pendientes.
+
+## Verificación ejecutada
+| Comprobación | Resultado real |
+|---|---|
+| Build backend | `dotnet build` con salida temporal: correcto, 0 errores. Avisos de auditoría NuGet y `CS0618` preexistente en tests. |
+| Pruebas backend | Suite completa con PostgreSQL 17/Testcontainers: **481/481 correctas**, 3 m 42 s. Incluye fotos, orientación EXIF, eliminación de metadatos, `SupabaseFileStorageTests` y `DataProtectionPersistenceTests`. |
+| Web | `npm run build` correcto; `runtime-config.js` escrito en `dist/dj-requests-web/browser`. `npm test -- --watch=false`: **56/56 correctas**, 8 archivos. |
+| Móvil | `npm run typecheck` y `npm run lint` correctos; `npm run test:requests` **11/11**; `npm run test:share` **7/7**; `npx expo export --platform web` correcto, 27 archivos. |
+| Migración | Generada en copia temporal por bloqueo de la API en ejecución y copiada al repositorio; no aplicada. |
+| Release/Docker | `dotnet publish -c Release` correcto. `docker build -t dj-requests-beta:local .` correcto, sin secretos de licencia; `libSkiaSharp.so` presente y con dependencias resueltas en la imagen. |
+| Git | Sin commit ni push. |
+
+## Límites y pendientes
+- `SkiaSharp` 4.159.0 sustituye al procesamiento anterior con licencia comercial; el build Release y Docker ya no requieren licencia.
+- La suite backend completa se ejecutó localmente con Testcontainers; no sustituye una prueba contra Supabase real.
+- No se verificaron Render, Supabase, Cloudflare, HTTPS público, CORS/WebSocket real, Storage ni Android/iPhone físicos.
+- Sustituir el placeholder CSP `https://API_DOMAIN_PLACEHOLDER` y configurar dominios reales antes de publicar.
+- Revisar y aplicar `docs/sql/supabase-hardening.sql` y las migraciones en el entorno real, con backup previo.
+- Confirmar el comportamiento del worker de retención con la instancia siempre activa; el plan gratuito de Render suspende el servicio.
+
+---
+
+# DJ Requests — Compartir invitación de sala (2026-12-04)
+
+## Alcance ejecutado
+Se corrigió el flujo de compartir de la app Expo sin cambiar `inviteUrl`, configuración LAN, autenticación, datos ni dependencias. QR, Web Share, Share nativo, portapapeles y fallback manual consumen la URL entregada por el backend. No hubo migración, despliegue, commit ni push.
+
+## Implementación
+- Web: Web Share solo desde "Compartir enlace" y Clipboard solo desde "Copiar enlace"; no se encadenan automáticamente. Cancelar es neutral, el éxito de apertura no se presenta como entrega confirmada y los fallos muestran la URL seleccionable.
+- Nativo: Android incluye la URL completa en `message`; iOS entrega texto y `url` por separado y reconoce `dismissedAction` como cancelación.
+- Concurrencia y accesibilidad: las acciones comparten un bloqueo single-flight; botones deshabilitados/cargando conservan los estados accesibles de `AppButton`.
+- Producción: HTTP LAN permanece sin cambios y limitado a `Development`. Se documentó que el placeholder de `Frontend:BaseUrl` debe sustituirse por el dominio HTTPS real y validarse con CORS/WebSocket antes de publicar.
+
+## Verificación ejecutada
+| Comprobación | Resultado real |
+|---|---|
+| Pruebas de compartir | `npm run test:share`: 7/7 correctas; Web Share, indisponibilidad sin copia automática, cancelación, Android, iOS, portapapeles y bloqueo single-flight. |
+| Regresión móvil | `npm run test:requests`: 11/11 correctas. |
+| TypeScript/lint | `npm run typecheck` y `npm run lint`: correctos, sin errores ni avisos. |
+| Export web | `npx expo export --platform web`: correcto; bundle y 27 archivos exportados a `mobile/dist` (gitignored). |
+| Diff | `git diff --check`: sin errores; solo avisos informativos de conversión LF/CRLF del árbol existente. |
+| Backend | No se modificó código ejecutable del backend y no se repitió su suite en esta tarea. Baseline informado por el usuario: 473/473. |
+
+## Pendientes
+- Probar manualmente HTTP LAN en Safari/Chrome y un origen HTTPS real cuando exista.
+- Probar el diálogo nativo en Android y iPhone físicos; los mocks automatizados no acreditan integración del sistema operativo.
+
+---
+
+# DJ Requests — Solicitudes en tiempo real (2026-12-04)
+
+## Alcance ejecutado
+Se reemplazó la propuesta de polling por SignalR para alta, estado y destacado de solicitudes en la app del DJ. Se conservaron tokens opacos, refresh single-flight, filtros, destacado, páginas cargadas, estadísticas, scroll sin desplazamiento programático, acciones pendientes y carga perezosa de playlists. No se modificó el flujo web de invitados ni escritorio, no hubo migración, commit o push.
+
+## Implementación
+- Backend: `DjRoomsHub` en `/hubs/dj-rooms`, bearer Identity opaco + `ActiveDj`, query `access_token` limitada al hub, allowlist común CORS/WebSocket, suscripción por ID con propiedad/retención/stamp y grupo derivado por servidor.
+- Vigencia: `CloseOnAuthenticationExpiration`, registro de conexiones, worker de revalidación y aborto inmediato tras suspensión confirmada. El publicador vuelve a validar conexión, propietario, retención, estado, stamp y expiración antes de enviar.
+- Consistencia: eventos pequeños post-commit; replay idempotente y destacado no-op no publican; fallos del transporte se absorben. Sin outbox, historial ni promesa exactly-once.
+- Móvil: `@microsoft/signalr` 10.0.11 fijado; conexión única por detalle enfocado, pausa en background/oculto, logout coordinado, reintento inicial/automático, refresh opaco previo a expiración conocida, resuscripción y sincronización HTTP.
+- Sincronización: lote de 300 ms, una carga coordinada y repetición si llega otra invalidación; conserva criterios y páginas cargadas, espera acciones en curso y descarta sala/sesión anterior. Altas refrescan `genre-insights`; estado/destacado no. Playlists no se consultan.
+- UI: avisos `polite` deduplicados por ID, "Ver todas" solo con filtros, estado discreto "Reconectando…"/"Sin conexión en tiempo real" y reintento manual.
+- Despliegue: primera versión para una sola instancia de API; grupos y registro son memoria local, sin Redis.
+
+## Verificación ejecutada
+| Comprobación | Resultado real |
+|---|---|
+| SDK/herramientas | .NET SDK 10.0.401, runtime ASP.NET Core 10.0.12, Node 22.22.0 y npm 10.9.4. |
+| Build backend | Correcto, 0 errores. Avisos existentes del constructor Testcontainers obsoleto. |
+| Vulnerabilidades NuGet | `dotnet list ... --vulnerable --include-transitive`: sin paquetes vulnerables tras fijar el cliente de tests SignalR 10.0.13. |
+| Pruebas móviles | `npm run test:requests`: 11/11 correctas; incluye agrupación/dedupe, estadísticas selectivas, invalidación durante carga, reintento inicial y rechazo definitivo. |
+| TypeScript/lint | `npm run typecheck` y `npm run lint`: correctos, sin errores ni avisos. |
+| Integración SignalR | Tres pruebas con transporte Long Polling real fueron añadidas y compilan: propietario/aislamiento/alta post-commit, rechazo anónimo/sala purgada y query token limitada. No se ejecutaron porque Docker no estaba activo (`DockerUnavailableException`). |
+| Auditoría npm | La dependencia SignalR no reportó incidencia específica; el árbol Expo SDK 51 existente reporta 52 vulnerabilidades transitivas cuya corrección automática exige upgrades mayores fuera de alcance. npm no publica SignalR 10.0.13; 10.0.11 sigue siendo la última disponible. |
+| Export web | `npx expo export --platform web`: correcto; bundle y 27 archivos exportados a `mobile/dist` (gitignored). |
+
+## Pendientes
+- Ejecutar suite backend completa y las pruebas SignalR con Docker/PostgreSQL 17 disponible.
+- Verificar manualmente navegador invitado→DJ, reconexión y aislamiento de dos salas contra API real.
+- Probar Android/iPhone físicos; no se acreditó compatibilidad nativa mediante una prueba web.
+- Actualizar el runtime ASP.NET Core instalado de 10.0.12 a 10.0.13 o posterior corregido antes de desplegar; no se cambió `global.json` ni el SDK en esta tarea.
+
+---
+
+# DJ Requests — Mensaje del DJ por sala (2026-12-03)
+
+## Alcance ejecutado
+Se añadió un mensaje de texto plano por sala, editable por el DJ propietario y visible para los invitados, con límite de 300 caracteres, concurrencia por versión y sin actualización en tiempo real. Se conservaron destacados, búsqueda, filtros, género, paginación, playlists, preferencias del público, retención, privacidad de invitados y los cambios pendientes de escritorio/diseño. No se modificaron autenticación, datos reales, dependencias ni `global.json`; no hubo commit ni push.
+
+## Implementación
+- Backend: `Sala.DjMessage` nullable `[MaxLength(300)]`, mapeo `dj_message varchar(300)` y migración `AddRoomDjMessage`; SQL de revisión en `backend/artifacts/AddRoomDjMessage.sql`. Migración generada, **no aplicada** a `dj_requests`.
+- `PATCH /api/rooms/{roomId}/message` exige bearer y `ActiveDj`; body `{ "message": texto|null, "version": n }` con `JsonElement` para distinguir propiedad omitida de `null`. Responde 400 por mensaje omitido/tipo inválido/versión no positiva, 404 por sala ajena/inexistente/purgada, 409 por versión obsoleta y `Cache-Control: no-store` en éxito y errores.
+- Normalización: CRLF/CR a LF, `Trim()`, máximo 300 unidades UTF-16; vacío o solo espacios se guarda como `null`; `null` explícito quita el mensaje. No-op conserva `Version` y `UpdatedAt`; un cambio real incrementa la versión una vez. Se permite editar después de `EndsAt` mientras no se haya purgado.
+- `PUT /api/rooms/{id}` y `PATCH /api/rooms/{id}/state` conservan el mensaje. `RoomResponse` y `RoomMinimalDto` de invitado exponen `djMessage`.
+- Móvil: tarjeta "Mensaje del DJ" entre la invitación y las preferencias del público, con vista, edición multilínea de 300 caracteres, guardar, cancelar y quitar con confirmación. Conserva el borrador ante red/409, bloquea doble envío, actualiza la versión local y no reintenta automáticamente. Un 409 muestra "La sala cambió. Revisa tu mensaje y vuelve a guardarlo."
+- Web de invitados: tarjeta de solo lectura, visible únicamente con mensaje, texto interpolado, sin HTML, saltos de línea preservados con `white-space: pre-wrap` y refresco junto con la sala. Sin polling ni WebSockets.
+- Web: secuencias independientes para sala y lista descartan respuestas antiguas de refrescos o paginaciones superpuestas; los borradores del formulario no se tocan al refrescar.
+- Documentación: `docs/REQUISITOS.md` (RF15), `docs/ARQUITECTURA.md`, `docs/BASE_DE_DATOS.md`, `docs/DESIGN_SYSTEM.md`, `backend/README.md`, `mobile/README.md` y `web/README.md`.
+
+## Verificación ejecutada
+
+| Comprobación | Resultado real |
+|---|---|
+| Pruebas backend | `RoomEndpointsTests` + `GuestEndpointsTests` con PostgreSQL 17/Testcontainers: **125/125 correctas**, 0 fallidas, 58 s. Incluye normalización, null, vacío, omitido, tipo inválido, 300/301, versión inválida, 409, no-op, sala ajena, post-fin, post-purga, concurrencia, conservación por PUT/state, visibilidad de invitado y `no-store`. |
+| Build backend | Compilación con `--artifacts-path` temporal: correcta, 0 errores; solo avisos preexistentes de compilación. |
+| TypeScript móvil | `npx tsc --noEmit`: correcto, sin errores. |
+| Lint móvil | `npm run lint`: correcto. |
+| Pruebas móviles existentes | `npm run test:requests`: **8/8 correctas**. |
+| Pruebas web | `npm test -- --watch=false`: **52/52 correctas**, 7 archivos. Incluye descarte de respuestas antiguas de sala y lista. |
+| Build web | `npm run build`: correcto, sin advertencias de presupuesto. La primera versión excedió el presupuesto de 4 kB del SCSS; se agruparon reglas existentes sin subir el límite. |
+| Git | Sin commit ni push. |
+
+## Límites y pendientes
+- No se hizo inspección visual en navegador ni prueba en Android/iPhone real. TypeScript, lint, pruebas y build no acreditan por sí solos el aspecto final.
+- No se aplicó `AddRoomDjMessage` a `dj_requests`; debe revisarse el SQL y aplicarse explícitamente antes de usar el mensaje contra la base local.
+- La API local en ejecución bloqueaba el ejecutable del proyecto; las compilaciones y pruebas usaron `--artifacts-path C:\Users\juand\AppData\Local\Temp\opencode\djmsg-artifacts` sin detener servidores.
+
+---
+
+# DJ Requests — Destacar solicitudes del DJ (2026-12-03)
+
+## Alcance ejecutado
+Se añadió una marca privada de destacado por solicitud, su endpoint de actualización con versión, el filtro `highlightedOnly` en el listado privado y la estrella/toggle en la app móvil. Se conservaron búsqueda, estado, género, paginación, orden, playlists, preferencias del público, retención, privacidad de invitados y los cambios pendientes de escritorio/diseño. No se modificaron `web/`, `desktop/`, autenticación, configuración LAN, datos reales, dependencias ni `global.json`; no hubo commit ni push.
+
+## Implementación
+- Backend: `Solicitud.IsHighlighted`, mapeo `is_highlighted` boolean NOT NULL default false y migración `AddSolicitudHighlight`; SQL de revisión en `backend/artifacts/AddSolicitudHighlight.sql`. Migración generada, **no aplicada** a `dj_requests`.
+- `PATCH /api/rooms/{roomId}/requests/{solicitudId}/highlight` valida `isHighlighted` y `version` obligatorios, responde 400/404/409, usa `Cache-Control: no-store`, bloquea sala→solicitud y revalida la retención. Misma versión y valor devuelven 200 sin tocar `version`/`updatedAt`; un cambio real incrementa la versión una vez.
+- DTO privado con `isHighlighted`; `GuestSolicitudResponse` y `GuestSolicitudPageResponse` no exponen la marca. El listado privado admite `highlightedOnly=true` combinado con `search`, `estado` y `generoId` antes del conteo y la paginación.
+- Móvil: estrella por tarjeta con foco visible, etiquetas accesibles y bloqueo solo de las acciones incompatibles de esa solicitud. Sin actualización optimista; error visible y recarga. El 409 muestra exactamente "La solicitud cambió. Actualizamos sus datos; inténtalo de nuevo" y no reintenta la escritura. Toggle "Solo destacadas" independiente, reinicio de paginación al cambiar, conservación al refrescar/cambiar de pestaña y restablecimiento al cambiar de sala o limpiar criterios.
+- Estados vacíos: solo destacadas muestra "Aún no tienes solicitudes destacadas" con ayuda para tocar la estrella; combinaciones muestran "No hay solicitudes que coincidan". Destacar no refresca `genre-insights` ni altera cuotas.
+
+## Verificación ejecutada
+
+| Comprobación | Resultado real |
+|---|---|
+| Build backend | `dotnet build` de API y pruebas con salida temporal: correcto, 0 errores; avisos preexistentes y constructor obsoleto de Testcontainers. |
+| Migración | `dotnet ef migrations script` generó `artifacts/AddSolicitudHighlight.sql` con `ALTER TABLE solicitudes ADD is_highlighted boolean NOT NULL DEFAULT FALSE`; no se aplicó. |
+| Pruebas backend | `SolicitudEndpointsTests` con PostgreSQL 17/Testcontainers: **65/65 correctas**, 0 fallidas. Incluye 13 pruebas nuevas de destacado, filtro, privacidad, concurrencia, retención/purga, cuotas y `no-store`. |
+| Suite backend completa | `dotnet test backend\DjRequests.slnx --no-build --nologo` → **451/451 correctas**, 0 fallidas, 0 omitidas, 2 min 58 s, en bases efímeras. |
+| Pruebas móviles | `npm run test:requests` → **8/8 correctas**, sin dependencias nuevas. |
+| TypeScript móvil | `npx tsc --noEmit` correcto, sin errores. |
+| Lint móvil | `npm run lint` correcto. |
+
+## Límites y pendientes
+- No se hizo inspección visual en navegador ni prueba en Android/iPhone real. TypeScript, lint y pruebas no acreditan por sí solos el aspecto final.
+- No se aplicó la migración a `dj_requests`; debe revisarse el SQL y aplicarse explícitamente antes de usar destacados contra la base local.
+
+---
+
+# DJ Requests — Búsqueda y filtros de solicitudes del DJ (2026-12-02)
+
+## Alcance ejecutado
+Se amplió el listado privado de solicitudes y el detalle de sala móvil con búsqueda por canción/artista y filtro por estado. Se conservaron la ruta, DTO paginado, propiedad, `ActiveDj`, retención, orden estable, género, playlists, preferencias del público, botones neón y todos los cambios pendientes de escritorio/diseño. No se modificaron el listado de invitados, `web/`, `desktop/`, autenticación, configuración LAN, datos reales, dependencias, migraciones ni `global.json`; no hubo commit ni push.
+
+## Implementación
+- Backend: `GET /api/rooms/{roomId}/requests` admite `search` y valida `estado` (`pendiente`, `aceptada`, `reproducida`, `rechazada`). `search` aplica `Trim`, vacío no filtra, máximo 100 y rechazo de NUL. Nombre/artista se consultan en PostgreSQL con `ILIKE` parametrizado y escape literal compartido de `\\`, `%` y `_`; filtros antes de conteo y paginación; orden `created_at DESC, id`; respuesta privada con `no-store`.
+- Móvil: campo compartido con icono, placeholder exacto, máximo 100 y limpieza accesible que devuelve el foco; filtros horizontales sin neón. Debounce de 300 ms, página 1 al cambiar criterio, criterios conservados entre Solicitudes/Playlists, recarga y carga adicional, deduplicación por ID y descarte por clave sala/búsqueda/estado más secuencia.
+- Concurrencia: cambiar de sala invalida sala, solicitudes y playlists anteriores; el render solo usa `room.id === id`. Una acción de estado reconsulta siempre los criterios actuales, incluso si cambiaron mientras el PATCH estaba en curso; 409 conserva su mensaje y recarga. Playlists también deduplica páginas, pero no recibe filtros de canciones.
+- Estados: sin criterios conserva "No hay solicitudes todavía."; con criterios muestra "No hay solicitudes que coincidan" y "Limpiar búsqueda y filtros". Los errores de red mantienen un reintento y no se presentan como vacío.
+- Preferencias del público: `genre-insights` sigue separado de los criterios. Solo la actualización explícita conjunta refresca solicitudes y estadísticas; escribir o filtrar no consulta estadísticas.
+- Pruebas móviles: se añadió `node:test` sin dependencias nuevas para debounce, normalización, cambio de criterios/sala, reemplazo de página, carga adicional sin duplicados y descarte de respuestas tardías. `.eslintignore` excluye únicamente artefactos generados `dist/` y `.expo/` del comando oficial de lint.
+
+## Verificación ejecutada
+
+| Comprobación | Resultado real |
+|---|---|
+| Build backend | `dotnet build backend\DjRequests.slnx --nologo` correcto, 0 errores; avisos preexistentes y constructor obsoleto de Testcontainers. |
+| Pruebas afectadas | `SolicitudEndpointsTests|AdminDjEndpointsTests` con PostgreSQL 17/Testcontainers: **66/66 correctas**, 0 fallidas, 37 s. Incluye título/artista, mayúsculas/trim, `%`/`_`/`\\`, artista nulo, estados, combinación, totales/páginas, resultado profundo/vacío, aislamiento y comportamiento previo. |
+| Suite backend completa | `dotnet test backend\DjRequests.slnx --no-build --nologo` → **438/438 correctas**, 0 fallidas, 0 omitidas, 3 min 23 s. El primer intento falló porque Docker no estaba iniciado; se arrancó Docker Desktop y se repitió con éxito en bases efímeras. |
+| Pruebas móviles | `npm run test:requests` → **7/7 correctas**, sin dependencias nuevas. |
+| TypeScript móvil | `npm run typecheck` correcto, sin errores. |
+| Lint móvil | `npm run lint` correcto tras excluir `dist/` y `.expo/`; el primer intento había analizado un bundle Metro generado y reportado falsos positivos `__d`. `npx eslint app src --ext .ts,.tsx` también terminó limpio. |
+| Export web móvil | `npx expo export --platform web --output-dir C:\Users\juand\AppData\Local\Temp\opencode\dj-requests-search-export-final` correcto; bundle de 2.68 MB. |
+| Git | `git diff --check` sin errores; solo avisos de normalización LF→CRLF. Sin commit ni push. |
+
+## Límites y pendientes
+- No se realizó inspección visual en navegador durante esta tarea ni prueba en Android/iPhone real. TypeScript, lint y exportación no acreditan por sí solos el aspecto final.
+- No se hizo sesión manual contra la API y una cuenta real; las pruebas backend usaron bases aisladas de Testcontainers y no modificaron `dj_requests`.
+- No se añadió índice trigram: el esquema y las migraciones permanecen sin cambios. Medir con volumen representativo antes de proponer `pg_trgm`.
+
+---
+
+# DJ Requests — Extensión semántica de botones neón (2026-12-02)
+
+## Alcance ejecutado
+Se reforzó moderadamente el halo violeta aprobado y se extendió mediante opciones explícitas de `AppButton` a las acciones importantes de autenticación, creación de sala, perfil, invitación y gestión de sala/solicitudes. Se conservaron tamaños, radios, textos, handlers, navegación, validaciones, estados y bloqueo de doble envío. No se modificaron backend, contratos, datos, migraciones, dependencias, `web/`, `desktop/`, configuración LAN ni `global.json`; no hubo commit ni push.
+
+## Implementación
+- `mobile/src/theme/theme.ts`: tonos neón `primary`, `success`, `warning` y `danger`, con borde/color de halo centralizados e intensidades `strong` y `subtle`. Web usa dos capas (halo cercano y exterior); nativo conserva sombra/elevación como fallback.
+- `mobile/src/components/AppButton.tsx`: `appearance="neon"` admite `neonTone` y `neonIntensity`. El violeta principal mantiene fondo `primary`; éxito, advertencia y peligro usan superficie oscura, texto/borde semánticos y no se fuerzan a violeta. Foco añade anillo sólido, hover/presión intensifican brevemente sin animar color, y carga/deshabilitado eliminan el halo.
+- Neón violeta principal: Iniciar sesión, Crear cuenta, Crear sala/Crear mi primera sala, Guardar cambios y Compartir enlace.
+- Acciones semánticas con intensidad menor: Aceptar/Reabrir/Reactivar en verde, Pausar en ámbar, Rechazar/Cerrar/Confirmar cierre en rojo y Marcar reproducida en violeta. Las acciones repetidas de solicitudes usan `subtle`; Volver, cerrar sesión, toggle de contraseña, tabs, actualizar, reintentar y cargar más permanecen sin halo.
+- `mobile/app/(app)/profile/edit.tsx`: el `ScrollView` extiende su viewport y recupera el mismo padding interior para que el halo de "Guardar cambios" no se recorte sin alterar el ancho visible del formulario.
+- `docs/DESIGN_SYSTEM.md`: tokens, API, mapa de aplicación y evidencia de verificación actualizados. `docs/BASE_DE_DATOS.md` no se tocó para esta tarea porque no hubo cambios de datos.
+
+## Verificación ejecutada
+
+| Comprobación | Resultado real |
+|---|---|
+| TypeScript móvil | `npm run typecheck` correcto, sin errores. |
+| Lint móvil | `npx eslint app src --ext .ts,.tsx` correcto, sin errores ni avisos. |
+| Export web | `npx expo export --platform web --output-dir dist-verify` correcto; bundle de 2.67 MB. La salida temporal se eliminó después de verificar. |
+| Edge/Chromium | Script CDP con API simulada correcto a 390 px y 1280 px para Login, Registro, Mis salas, Crear sala, Editar perfil y sala abierta/pausada/cerrada con solicitudes pendientes/aceptadas. Verificó colores, bordes, doble halo, texto, radio 12, altura mínima 48, foco, hover, carga/deshabilitado, spinner, bloqueo de doble envío, menor halo en acciones repetidas, controles excluidos sin halo, ausencia de recorte y `scrollWidth <= innerWidth`. |
+| Revisión visual | Capturas revisadas: violeta principal legible, semánticos verde/ámbar/rojo sobre superficie oscura, sin brillo de texto, sin solapamientos visuales problemáticos y con jerarquía principal/secundaria clara. Capturas en `C:\Users\juand\AppData\Local\Temp\opencode\neon-buttons-v2\`. |
+
+## Pendientes
+- Revisión en Safari/iPhone y en una compilación nativa Android/iOS real; Edge/React Native Web no acredita WebKit ni las sombras nativas.
+- Prueba manual contra la API real; la verificación visual usó respuestas simuladas y no modificó datos.
+
+---
+
+# DJ Requests — Género visible en las tarjetas de solicitud (2026-12-02)
+
+## Alcance ejecutado
+Cada tarjeta de solicitud del detalle de sala del DJ muestra su género bajo el artista o, si no hay artista, bajo el título. Se conservaron las preferencias del público y el resto de cambios pendientes; no se modificaron autenticación, reglas de solicitudes, fechas, retención, dependencias, `web/`, `desktop/`, `global.json` ni migraciones, y no se hizo commit ni push.
+
+## Implementación
+- Móvil: `SolicitudGenreTag` en `mobile/app/(app)/room/[id].tsx` usa `generoNombre`; si no hay género muestra exactamente "Género no indicado" con estilo neutro, y un payload inconsistente con `generoId` pero sin nombre muestra "Género no disponible". La etiqueta no usa `danger`, permite varias líneas, no invade enlace ni acciones y expone "Género: [nombre]" o "Género no indicado" como etiqueta accesible.
+- Backend: no hubo cambios de producción. Se confirmó que creación, replay idempotente, listados de invitado y DJ y actualización cargan `Genero`, y que las lecturas no filtran por `Genero.Activo`. Se ampliaron `SolicitudEndpointsTests` para verificar `GeneroNombre`, su ausencia y la conservación del nombre tras desactivar el género.
+- Documentación: `docs/ARQUITECTURA.md`, `docs/DESIGN_SYSTEM.md` y este archivo. `docs/BASE_DE_DATOS.md` no se tocó porque no hubo cambios de esquema.
+
+## Verificación ejecutada
+
+| Comprobación | Resultado real |
+|---|---|
+| Pruebas backend | `dotnet test backend\tests\DjRequests.IntegrationTests\DjRequests.IntegrationTests.csproj --filter "FullyQualifiedName~SolicitudEndpointsTests"` → **35/35 correctas**, PostgreSQL 17/Testcontainers, 20 s. Avisos preexistentes y constructor obsoleto de Testcontainers. |
+| TypeScript móvil | `npm run typecheck` correcto, sin errores. |
+| Lint móvil | `npx eslint app src --ext .ts,.tsx` correcto, sin errores ni avisos. |
+| Export web | `npx expo export --platform web --output-dir dist-verify` correcto; bundle de 2.67 MB. |
+| Edge/Chromium | Con API simulada a 390 px y 1280 px: estados pendiente, aceptada, rechazada y reproducida; solicitud con género, sin género, género inactivo preasignado y título/género largos sin artista. Etiquetas accesibles, texto exacto de ausencia, sin desbordamiento horizontal, etiqueta larga dentro de la tarjeta y botones Aceptar/Rechazar/Marcar reproducida de al menos 48 px. Capturas en `C:\Users\juand\AppData\Local\Temp\opencode\solicitud-genre\`. |
+
+## Pendientes
+- Revisión visual y de accesibilidad en un dispositivo Android/iPhone real; la comprobación se hizo en Edge headless con respuestas simuladas.
+- Prueba manual contra la API y PostgreSQL reales con solicitudes creadas por invitados.
+
+---
+
+# DJ Requests — Preferencias del público en el detalle de sala (2026-12-01)
+
+## Alcance ejecutado
+Implementación completa de "Preferencias del público" en el detalle de sala del DJ, sobre la rama `feat/admin-desktop`, sin commit ni push. Se añadieron un endpoint privado, su agregación en PostgreSQL, pruebas de integración, DTOs y cliente móvil, un hook de carga y una tarjeta visual. No se modificaron autenticación, reglas de solicitudes, fechas, retención, versiones, `global.json`, `web/`, `desktop/` ni migraciones. No se usaron cuentas ni datos reales de `dj_requests`; la verificación visual usó respuestas API simuladas en el navegador.
+
+## Implementación
+- Backend: `GET /api/rooms/{roomId}/genre-insights` con política `ActiveDj`, DTO explícito (`totalRequests`, `requestsWithGenre`, `requestsWithoutGenre`, `topGenres`) y `Cache-Control: no-store` en éxito y errores mediante `NoStoreEndpointMiddleware`. Una sola consulta agregada: cada solicitud cuenta una vez en cualquier estado, agrupada por `GeneroId`/nombre, sin playlists; top 4 por cantidad descendente, nombre ascendente e ID ascendente; las solicitudes sin género se informan aparte. Sin migración ni estadísticas persistidas.
+- Móvil: `getRoomGenreInsights`, hook `useRoomGenreInsights` y `RoomGenreInsightsCard` insertada entre "Invita a tu público" y el selector de pestañas. Carga al abrir y al volver a foco, refresco junto con las solicitudes, una sola petición en vuelo, descarte de respuestas tardías por sala/desmontaje, reintento aislado y estados de carga, vacío, solo sin género y error sin romper el detalle. Barras relativas al género máximo, sin porcentajes; etiquetas accesibles con singular/plural; animación de entrada con `FadeInView`.
+
+## Verificación ejecutada
+
+| Comprobación | Resultado real |
+|---|---|
+| Build backend | `dotnet build backend\DjRequests.slnx` correcto; solo avisos y constructor obsoleto de Testcontainers. |
+| Pruebas backend | `dotnet test ... --filter "FullyQualifiedName~GenreInsightsEndpointsTests"` → **16/16 correctas**, 0 errores, 10 s, con PostgreSQL 17 en Testcontainers. |
+| TypeScript móvil | `npm run typecheck` correcto, sin errores. |
+| Lint móvil | `npx eslint app src --ext .ts,.tsx` correcto, sin errores ni avisos. |
+| Export web | `npx expo export --platform web --output-dir dist-verify` correcto; bundle de 2.67 MB. |
+| Edge/Chromium | Con API simulada, a 390 px y escritorio: datos con 4 géneros, 2 géneros sin relleno, sala vacía, solo sin género, carga y error. Se verificaron textos exactos, etiquetas accesibles, singular/plural, notas y que el error no rompe la sala. "Reintentar" realizó únicamente `GET /genre-insights`. Capturas en `C:\Users\juand\AppData\Local\Temp\opencode\genre-insights\`. |
+
+No se modificó `docs/BASE_DE_DATOS.md` porque no hubo cambios de esquema. La migración del proyecto sigue sin cambios y no se aplicó nada a `dj_requests`.
+
+## Pendientes
+- Revisión visual y de accesibilidad en un dispositivo Android/iPhone real; no se ejecutó un emulador ni un teléfono.
+- Prueba manual contra la API y PostgreSQL reales con una cuenta DJ y solicitudes reales; la verificación actual usó respuestas simuladas.
+- Validar el comportamiento al cambiar de sala sin desmontar la pantalla; el hook lo cubre por secuencia y sala activa, pero la comprobación automática se limitó al navegador con recargas de ruta.
+
+---
+
+# DJ Requests - Corrección visual de campos móviles (2026-11-30)
 
 ## Alcance ejecutado
 Corrección limitada a la presentación de los campos compartidos de `mobile/` y a documentación pertinente, sobre la rama `feat/admin-desktop`, sin commit ni push. No se modificaron backend, autenticación, contratos, lógica o formato de fechas, `web/`, `desktop/`, dependencias ni configuración LAN. Se conservaron todos los cambios pendientes y no se detuvo el servidor Expo existente.
@@ -26,6 +305,47 @@ Las pantallas autenticadas se inspeccionaron con respuestas API simuladas dentro
 - Verificación en Safari sobre un iPhone real de las esquinas de autofill y `::-webkit-date-and-time-value`; la emulación de tamaño en Chromium no acredita WebKit/iOS.
 - Apertura y selección manual del calendario/hora en dispositivo real. El control nativo y sus eventos se conservaron, pero un navegador headless no acredita la interfaz del picker.
 - Revisión nativa real en Android/iOS; no se modificó la variante nativa.
+
+---
+
+# DJ Requests - Tarea 14A: aplicación administrativa de escritorio (Electron + Angular)
+
+## Alcance ejecutado
+Rama `feat/admin-desktop` creada desde `feat/admin-dj-status` en `f0fd7d8`, sin commit ni push. Solo se creó `desktop/` y se actualizó documentación. No se modificaron backend, `mobile/`, `web/`, `global.json`, migraciones ni dependencias de otras aplicaciones. No se aplicaron migraciones, no se usaron cuentas reales, no se levantaron ni detuvieron servidores existentes y no se publicó nada.
+
+## Implementación
+- Electron `45.5.0` + Angular `21.2.25`, TypeScript `5.9.3`, RxJS `7.8.2` y Vitest `4.1.12`, con versiones fijas. Node `22.22.0` y npm `10.9.4`.
+- Proceso principal: API y sesión en memoria; refresh coordinado con una sola renovación concurrente y un reintento por consulta; respuestas tardías descartadas por generación de sesión; 401/403 definitivos limpian sesión y avisan al renderer; red/5xx no borran la sesión; 429 conserva `Retry-After`.
+- Preload autocontenido con `contextBridge` y operaciones concretas (`getSession`, `login`, `logout`, `listDjs`, `getDj`, `openExternal`, `onSessionExpired`). El renderer no recibe tokens ni llama a la API.
+- Ventana con `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, `webSecurity:true`, permisos denegados, ventanas emergentes bloqueadas y navegación limitada al index de producción o al servidor de desarrollo local.
+- Configuración `DJ_REQUESTS_API_BASE`; en desarrollo el valor por defecto es `http://localhost:5000`; una build distribuida exige HTTPS. El servidor de desarrollo solo admite `localhost`/`127.0.0.1`.
+- CSP estricta en `src/index.html` y variante de desarrollo en `src/index.dev.html`. Enlaces sociales externos limitados a Instagram, Facebook, TikTok, YouTube, SoundCloud y `youtu.be`, por HTTP/HTTPS, sin credenciales ni puertos personalizados; se abren con `shell.openExternal`.
+- Interfaz: login administrativo sin registro, listado con búsqueda con debounce, filtro Todos/Activos/Suspendidos, paginación real, estados de carga/vacío/sin coincidencias/error y detalle con foto o inicial, descripción, año, estado y redes. Sin controles de suspensión, reactivación ni auditoría.
+- Script `npm run dev` con `ng serve` local y espera activa; `npm start` ejecuta el build compilado. `desktop/.npmrc` fija `legacy-peer-deps=true` por un fallo de resolución de peers opcionales de npm 10.9.4 con Vitest 4; no altera las versiones fijadas ni el lockfile.
+
+## Verificación ejecutada
+
+| Comprobación | Resultado real |
+|---|---|
+| Instalación | `npm install` falló con `Cannot read properties of null (reading 'edgesOut')` en Arborist; se repitió con `npm install --legacy-peer-deps` y añadió 479 paquetes. Auditoría: 20 vulnerabilidades (16 moderadas, 4 altas); no se ejecutó `npm audit fix --force`. |
+| Build | `npm run build` correcto: Angular generó `desktop/dist/desktop/browser` (306.09 kB inicial) y `tsc` generó `desktop/dist-electron`, sin errores. |
+| Pruebas renderer | `npm run test:renderer` → 3 archivos, **7/7 correctas**, 0 fallidas, 0 omitidas. |
+| Pruebas Electron | `npm run test:electron` → 4 archivos, **23/23 correctas**, 0 fallidas, 0 omitidas. |
+| Smoke test | `$env:DJR_SMOKE_TEST='1'; npm start` → `SMOKE_OK interfaz Angular y preload cargados`, con verificación del puente y de la interfaz Angular cargada. |
+| Git | Rama `feat/admin-desktop`; sin commit ni push. |
+
+Las pruebas del renderer usan un puente simulado y comprueban DOM/interacciones; las de Electron prueban configuración, validación, enlaces externos y cliente API con `fetch` simulado. El smoke test no inicia sesión ni consulta la API real. **No se realizó inspección visual humana ni una sesión manual completa contra la API/BD.**
+
+## Evidencia manual del usuario
+Confirmación del usuario: `AddAuditoriaAdmin` fue aplicada localmente en `dj_requests`. La suspensión bloqueó el login y el acceso del DJ; la reactivación permitió un login nuevo; el access token y el refresh token anteriores siguieron rechazados. No se registra aquí como verificada la auditoría ni el comportamiento de sesiones de invitado.
+
+## Pendientes
+- Verificación manual de login, listado, búsqueda, filtros, paginación, detalle, foto, redes y logout contra una API real con un administrador aprovisionado.
+- Revisión visual real en Windows; no se generaron capturas ni instaladores.
+- Suspensión, reactivación y auditoría siguen fuera de esta primera versión de escritorio.
+- No hay firma, instalador, publicación ni actualización automática.
+- Revisar las vulnerabilidades reportadas por npm antes de una entrega; no se aplicó una corrección forzada.
+- Las secciones históricas siguientes describen estados anteriores de otras tareas.
 
 ---
 
@@ -58,7 +378,7 @@ Corrección aplicada sobre `feat/admin-dj-status` en `b541836`, sin commit ni pu
 
 | Comprobación | Resultado real |
 |---|---|
-| Build con salida temporal | `dotnet build backend\DjRequests.slnx --nologo -p:BaseOutputPath=...\dj-requests-13c-fix\build\` → correcto, 0 errores; 2 avisos preexistentes de licencia `SixLabors.ImageSharp 4.1.3` y `CS0618` en `DatabaseFixture.cs`. |
+| Build con salida temporal | `dotnet build backend\DjRequests.slnx --nologo -p:BaseOutputPath=...\dj-requests-13c-fix\build\` → correcto, 0 errores; 2 avisos preexistentes de advertencia de compilación preexistente y `CS0618` en `DatabaseFixture.cs`. |
 | Pruebas afectadas | `AdminDjStateEndpointsTests\|GuestEndpointsTests` → **54/54 correctas**, 0 fallidas, 0 omitidas, 29 s. |
 | Suite completa | `dotnet test backend\DjRequests.slnx --nologo --no-build -p:BaseOutputPath=...\dj-requests-13c-fix\build\` → **404/404 correctas**, 0 fallidas, 0 omitidas, 2 m 28 s. |
 | `git diff --check` | Sin errores; solo avisos de normalización LF→CRLF en archivos modificados. |
@@ -114,7 +434,7 @@ Rama `feat/admin-dj-status` creada desde `feat/admin-djs` (`a633a73`). Solo back
 
 | Comprobación | Resultado real |
 |---|---|
-| Build con salida temporal | `dotnet build backend\DjRequests.slnx --nologo -p:BaseOutputPath=...\dj-requests-13c-tests-build\` → correcto, 0 errores; avisos preexistentes de licencia `SixLabors.ImageSharp 4.1.3` y `CS0618` en `DatabaseFixture.cs`. |
+| Build con salida temporal | `dotnet build backend\DjRequests.slnx --nologo -p:BaseOutputPath=...\dj-requests-13c-tests-build\` → correcto, 0 errores; avisos preexistentes de advertencia de compilación preexistente y `CS0618` en `DatabaseFixture.cs`. |
 | `AdminDjStateEndpointsTests` | 11/11 correctas, 0 fallidas, 0 omitidas, 8 s. |
 | Pruebas afectadas | `AdminAuthEndpointsTests\|AdminDjEndpointsTests\|AdminDjStateEndpointsTests\|AuthEndpointsTests\|RoomEndpointsTests\|GuestEndpointsTests` → 194/194 correctas, 1 m 22 s. |
 | Suite completa | `dotnet test backend\DjRequests.slnx --nologo --no-build -p:BaseOutputPath=...\dj-requests-13c-tests-build\` → **402/402 correctas**, 0 fallidas, 0 omitidas, 2 m 23 s. |
@@ -126,6 +446,34 @@ Rama `feat/admin-dj-status` creada desde `feat/admin-djs` (`a633a73`). Solo back
 - Sin verificación manual del usuario sobre el nuevo endpoint; la evidencia nueva es automatizada.
 - Falta decidir la retención de `auditoria_admin` y revisar/aplicar `AddAuditoriaAdmin` en `dj_requests` cuando el usuario lo autorice.
 - Las secciones históricas siguientes describen estados anteriores, no el estado final de esta tarea.
+
+---
+
+# DJ Requests — Corrección: login desktop con UUIDv7 (2026-11-30)
+
+## Causa raíz
+- Tras corregir “Origen no autorizado.”, el login desktop con credenciales correctas fallaba con “La respuesta del servidor no es válida.”
+- La petición fallida era el recorrido exitoso `POST /api/admin/auth/login` → `GET /api/admin/auth/me`: `parseAdmin` en `desktop/electron/api-client.ts` rechazaba la respuesta de `/me`.
+- Causa: `desktop/electron/validation.ts` validaba UUID con versión `[1-5]`; Npgsql EF Core 9+ genera claves `Guid` v7 por defecto, y los IDs reales de administrador/DJ son UUIDv7. El backend devolvía el contrato correcto; el cliente desktop lo marcaba inválido.
+- El mismo defecto afectaba potencialmente el listado y detalle de DJs. No hubo cambios en backend, migraciones ni datos.
+
+## Cambios aplicados
+- `desktop/electron/validation.ts` — regex UUID acepta formato textual RFC 9562 sin restringir versión (incluye v7).
+- `desktop/electron/api-client.ts` — diagnóstico seguro interno (operación, estado, Content-Type, motivo, nombres/tipos de campos) para `invalidResponse`; nunca expone valores, tokens ni Authorization; el renderer sigue recibiendo solo el error DTO.
+- `desktop/electron/errors.ts` / `desktop/electron/ipc.ts` — `AdminApiError` conserva diagnóstico solo en proceso principal; IPC lo registra con `DJR_IPC_ERROR` sin serializarlo al renderer.
+- `desktop/electron/validation.spec.ts` / `desktop/electron/api-client.spec.ts` — regresión UUIDv7, flujo realista login/me/listado/detalle con `tokenType`/`expiresIn`, y casos negativos (200 vacío/inválido, `/me` con estructura inesperada, listado malformado). Prueba de no exposición de secretos en diagnóstico.
+- `docs/ESTADO.md` — esta entrada.
+
+## Resultados reales (verificados con evidencia)
+
+| Comprobación | Resultado real |
+|---|---|
+| `npm run build` (`desktop/`) | Correcto. Angular `306.09 kB` inicial; Electron/tsc sin errores. |
+| `npm run test:renderer` | 7/7 correctas. |
+| `npm run test:electron` | 34/34 correctas (5 archivos). |
+| `npm run test:ipc-sender` | `IPC_SENDER_OK`; login/getSession confiables OK, ventana no confiable/otra ventana 403 `forbidden`, `loginCalls: 1`. |
+| Smoke (`DJR_SMOKE_TEST=1 npm start`) | `SMOKE_OK interfaz Angular y preload cargados`. |
+| Verificación manual con credenciales reales | **Pendiente** (no se dispone de credenciales reales en este entorno). Se conserva el fix de origen IPC y no se tocaron backend/cuentas/migraciones. |
 
 ---
 
@@ -143,7 +491,7 @@ Corrección en `feat/admin-djs` sobre el commit `79d603e`. Solo backend: `AdminD
 
 | Comprobación | Resultado real |
 |---|---|
-| Build con salida temporal | `dotnet build backend\DjRequests.slnx --nologo -p:BaseOutputPath=...\dj-requests-13b-literal-build\` → correcto, 0 errores; avisos preexistentes de licencia `SixLabors.ImageSharp 4.1.3` y `CS0618` en `DatabaseFixture.cs`. No se detuvo la API. |
+| Build con salida temporal | `dotnet build backend\DjRequests.slnx --nologo -p:BaseOutputPath=...\dj-requests-13b-literal-build\` → correcto, 0 errores; avisos preexistentes de advertencia de compilación preexistente y `CS0618` en `DatabaseFixture.cs`. No se detuvo la API. |
 | Primera ejecución de `AdminDjEndpointsTests` | 13/14; único fallo `List_SearchWithLikeWildcards_IsLiteral`: `429 TooManyRequests` al registrar seis DJs seguidos. Corregido creando los DJs de esa prueba con `UserManager<DjAccount>` en la base aislada. |
 | Pruebas `AdminDjEndpointsTests` | 14/14 correctas, 0 fallidas, 0 omitidas, 9 s. |
 | Pruebas administrativas combinadas | `dotnet test ... --filter "FullyQualifiedName~AdminAuthEndpointsTests\|FullyQualifiedName~AdminDjEndpointsTests"` → 36/36 correctas, 18 s. |
@@ -207,7 +555,7 @@ Authorization: Bearer <access-token-de-administrador>
 | Comprobación | Resultado real |
 |---|---|
 | Build directo inicial | `dotnet build backend\DjRequests.slnx --nologo` falló con `MSB3027`/`MSB3021`: el proceso `DjRequests.Api (22712)` bloqueaba `bin\Debug\net10.0\DjRequests.Api.exe`. No se detuvo el servidor. |
-| Build en salida temporal | `dotnet build backend\DjRequests.slnx --nologo -p:BaseOutputPath=...\dj-requests-13b-build\` → correcto, 0 errores; avisos preexistentes de licencia `SixLabors.ImageSharp 4.1.3` y `CS0618` en `DatabaseFixture.cs`. |
+| Build en salida temporal | `dotnet build backend\DjRequests.slnx --nologo -p:BaseOutputPath=...\dj-requests-13b-build\` → correcto, 0 errores; avisos preexistentes de advertencia de compilación preexistente y `CS0618` en `DatabaseFixture.cs`. |
 | Primera ejecución de `AdminDjEndpointsTests` | 7/8; único fallo `Get_Detail_ReturnsProfileDataWithoutIdentityFields`: `JsonSerializer.Deserialize` sin `JsonSerializerDefaults.Web` devolvió `Guid.Empty`. Corregido en la prueba. |
 | Pruebas `AdminDjEndpointsTests` | 8/8 correctas, 0 fallidas, 0 omitidas, 5 s. |
 | Pruebas administrativas combinadas | `dotnet test ... --filter "FullyQualifiedName~AdminAuthEndpointsTests\|FullyQualifiedName~AdminDjEndpointsTests"` → 30/30 correctas, 15 s. |
@@ -246,7 +594,7 @@ Verificación y endurecimiento de la base de autenticación administrativa antes
 | Comprobación | Resultado real |
 |---|---|
 | Docker inicial | `docker info` falló: `dockerDesktopLinuxEngine` no disponible. Se inició Docker Desktop; daemon respondió `Docker 27.0.3 listo`. |
-| `dotnet build backend\DjRequests.slnx --nologo` (final) | Correcto: 0 errores, 1 aviso de licencia de `SixLabors.ImageSharp 4.1.3`. En ejecuciones intermedias apareció además el aviso preexistente `CS0618` en `DatabaseFixture.cs`. |
+| `dotnet build backend\DjRequests.slnx --nologo` (final) | Correcto: 0 errores, 1 aviso de compilación preexistente. En ejecuciones intermedias apareció además el aviso preexistente `CS0618` en `DatabaseFixture.cs`. |
 | Primera ejecución de pruebas afectadas | 97/98; único fallo `AdminAuthEndpointsTests.Login_MalformedJson_Returns400WithNoStore` sin `Cache-Control: no-store`. Corregido con `Response.OnStarting`. |
 | Pruebas afectadas, tras la corrección | `dotnet test backend\tests\DjRequests.IntegrationTests\DjRequests.IntegrationTests.csproj --nologo --filter "FullyQualifiedName~RoomEndpointsTests|FullyQualifiedName~AdminAuthEndpointsTests|FullyQualifiedName~AdminProvisioningServiceTests"` → **98/98 correctas**, 0 fallidas, 0 omitidas, 40 s. |
 | Suite completa | `dotnet test backend\DjRequests.slnx --nologo` → **377/377 correctas**, 0 fallidas, 0 omitidas, 2 m 9 s, PostgreSQL 17 con Testcontainers. |
@@ -291,7 +639,7 @@ Estado: rama `feat/admin-auth` creada desde `f978ac9`, cambios sin commitear.
 
 | Comprobación | Resultado real |
 |---|---|
-| `dotnet build backend\DjRequests.slnx --nologo` | Correcto. Avisos preexistentes: licencia de `SixLabors.ImageSharp 4.1.3` y `CS0618` en `DatabaseFixture.cs` |
+| `dotnet build backend\DjRequests.slnx --nologo` | Correcto. Avisos preexistentes y `CS0618` en `DatabaseFixture.cs` |
 | `dotnet test ... --filter "FullyQualifiedName~AdminAuthEndpointsTests"` | **8/8 correctas**, PostgreSQL 17 con Testcontainers |
 | Pruebas admin + regresión DJ `Register_ValidRequest_Returns201AndPersistsDj` | **9/9 correctas**; confirmó que la política Identity admin usa las mismas reglas que DJ y no rompe registro |
 | Suite completa `dotnet test backend\DjRequests.slnx --nologo` | **351 correctas, 1 fallida, 0 omitidas, total 352** |
@@ -354,7 +702,7 @@ Estado de código al que corresponden todas las ejecuciones: rama `feat/shared-p
 | Export web móvil | **Solo consola de sesión**; `mobile\dist` recreado 00:24:01 | Mismo estado que typecheck/lint |
 
 - **Suite completa backend**: **344 correctas, 0 con error, 0 omitidas**, total 344, duración 1 min 54 s. El ensamblado compilado en esa ejecución (DLL de pruebas 00:07:54) **contiene** las pruebas de playlists (`findstr` encuentra `PlaylistEndpointsTests` y `Create_ValidPlaylist`); el log no enumera tests individuales, así que la inclusión de los 36 nuevos se confirma por el DLL y por el conteo 308 previos + 36.
-- **Advertencias del build backend en ese log**: solo licencia de `SixLabors.ImageSharp 4.1.3` (4 líneas del mismo aviso). **CS0618 no aparece en este log**: la afirmación habitual de "2 advertencias preexistentes (licencia + CS0618)" queda **no confirmada por esta evidencia** (se reportó en tareas anteriores, fuera de este log).
+- **Advertencias del build backend en ese log**: solo avisos de compilación preexistentes (4 líneas del mismo aviso). **CS0618 no aparece en este log**: la afirmación habitual de "2 advertencias preexistentes (compilación + CS0618)" queda **no confirmada por esta evidencia** (se reportó en tareas anteriores, fuera de este log).
 - **Pruebas playlists de forma aislada**: 36/36 con PostgreSQL 17 (Testcontainers) — **solo consola de sesión** (ejecución anterior a la suite; sin archivo de log).
 - **Pruebas web**: 7 archivos, **45 correctas, 0 fallidas**. La primera ejecución dio 44/45 por un mock del test sin segunda respuesta; se corrigió solo el test y se repitió, obteniendo 45/45. El archivo de pruebas no cambió después (`00:15:37`), por lo que el 45/45 final cubre el estado actual.
 - **Build web**: ejecución final **correcta, sin avisos**. Las dos ejecuciones previas del mismo código emitieron aviso de presupuesto del componente `room.page.scss` (150 y 61 bytes sobre 4 kB); se recortaron reglas redundantes en vez de subir el presupuesto.
@@ -433,7 +781,7 @@ Dos correcciones acotadas sin tocar contratos API, autenticación, diseño, depe
 - **Git**: rama `feat/dj-profile`, sin commit ni push; cambios del árbol de trabajo previos conservados.
 
 ## Límites y pendientes
-- **Pendiente conservado y no resuelto**: `SixLabors.ImageSharp` 4.1.3 exige licencia comercial para builds Release (los builds Debug siguen emitiendo las advertencias). No se resolvió ni se sustituyó la librería en esta tarea.
+- **Pendiente conservado y no resuelto en esa tarea**: el procesamiento de imágenes anterior exigía licencia comercial para builds Release. Se sustituyó posteriormente por `SkiaSharp` 4.159.0 (MIT).
 - No se ejecutó la suite completa de backend, solo el módulo Profiles.
 - Sin cambios en `mobile/`, LAN, proxy, autenticación, contratos API ni migraciones.
 

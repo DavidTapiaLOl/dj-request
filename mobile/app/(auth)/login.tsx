@@ -109,7 +109,7 @@ export default function LoginScreen() {
           autoComplete="email"
           autoCapitalize="none"
           keyboardType="email-address"
-          placeholder="tu@correo.com"
+          placeholder="Correo electrónico"
           placeholderTextColor={colors.textSecondary}
           hasError={emailTouched && !!emailError}
           errorText={emailTouched ? emailError : null}
@@ -127,7 +127,7 @@ export default function LoginScreen() {
           showPasswordToggle
           autoComplete="current-password"
           autoCapitalize="none"
-          placeholder="Tu contraseña"
+          placeholder="Contraseña"
           placeholderTextColor={colors.textSecondary}
           hasError={passwordTouched && !!passwordError}
           errorText={passwordTouched ? passwordError : null}
@@ -141,6 +141,7 @@ export default function LoginScreen() {
 
         <AppButton
           title="Iniciar sesión"
+          appearance="neon"
           onPress={onSubmit}
           variant="primary"
           loading={isSubmitting}

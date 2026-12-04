@@ -12,10 +12,7 @@ using DjRequests.IntegrationTests.Fixtures;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Metadata.Profiles.Exif;
-using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 using Xunit;
 
 namespace DjRequests.IntegrationTests.Modules.Profiles;
@@ -83,32 +80,133 @@ public class ProfileEndpointsTests : IAsyncLifetime
 
     private static byte[] CreatePng(int width, int height)
     {
-        using var image = new Image<Rgba32>(width, height);
+        using var bitmap = new SKBitmap(new SKImageInfo(
+            width,
+            height,
+            SKColorType.Rgba8888,
+            SKAlphaType.Premul));
         using var output = new MemoryStream();
-        image.SaveAsPng(output);
+        Assert.True(bitmap.Encode(output, SKEncodedImageFormat.Png, 100));
         return output.ToArray();
     }
 
     private static byte[] CreateJpegWithExifOrientation(int width, int height, ushort orientation)
     {
-        using var image = new Image<Rgba32>(width, height);
+        using var bitmap = new SKBitmap(new SKImageInfo(
+            width,
+            height,
+            SKColorType.Rgba8888,
+            SKAlphaType.Premul));
         for (var y = 0; y < height; y++)
         {
             for (var x = 0; x < width; x++)
             {
-                image[x, y] = x < width / 2
-                    ? new Rgba32(230, 30, 30)
-                    : new Rgba32(30, 30, 230);
+                bitmap.SetPixel(x, y, x < width / 2
+                    ? new SKColor(230, 30, 30)
+                    : new SKColor(30, 30, 230));
             }
         }
 
-        var exif = new ExifProfile();
-        exif.SetValue(ExifTag.Orientation, orientation);
-        image.Metadata.ExifProfile = exif;
-
         using var output = new MemoryStream();
-        image.SaveAsJpeg(output, new JpegEncoder { Quality = 100 });
-        return output.ToArray();
+        Assert.True(bitmap.Encode(output, SKEncodedImageFormat.Jpeg, 100));
+        return AddExifOrientation(output.ToArray(), orientation);
+    }
+
+    private static byte[] AddExifOrientation(byte[] jpeg, ushort orientation)
+    {
+        var exif = new byte[32];
+        exif[0] = (byte)'E';
+        exif[1] = (byte)'x';
+        exif[2] = (byte)'i';
+        exif[3] = (byte)'f';
+        exif[4] = 0;
+        exif[5] = 0;
+
+        exif[6] = (byte)'I';
+        exif[7] = (byte)'I';
+        exif[8] = 0x2A;
+        exif[9] = 0;
+        exif[10] = 8;
+        exif[11] = 0;
+        exif[12] = 0;
+        exif[13] = 0;
+
+        exif[14] = 1;
+        exif[15] = 0;
+
+        exif[16] = 0x12;
+        exif[17] = 0x01;
+        exif[18] = 3;
+        exif[19] = 0;
+        exif[20] = 1;
+        exif[21] = 0;
+        exif[22] = 0;
+        exif[23] = 0;
+        exif[24] = (byte)(orientation & 0xFF);
+        exif[25] = (byte)(orientation >> 8);
+        exif[26] = 0;
+        exif[27] = 0;
+
+        exif[28] = 0;
+        exif[29] = 0;
+        exif[30] = 0;
+        exif[31] = 0;
+
+        var segment = new byte[4 + exif.Length];
+        segment[0] = 0xFF;
+        segment[1] = 0xE1;
+        var length = exif.Length + 2;
+        segment[2] = (byte)(length >> 8);
+        segment[3] = (byte)(length & 0xFF);
+        exif.CopyTo(segment, 4);
+
+        var result = new byte[jpeg.Length + segment.Length];
+        result[0] = jpeg[0];
+        result[1] = jpeg[1];
+        segment.CopyTo(result, 2);
+        jpeg.AsSpan(2).CopyTo(result.AsSpan(2 + segment.Length));
+        return result;
+    }
+
+    private static bool HasExifMetadata(byte[] jpeg)
+    {
+        if (jpeg.Length < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8)
+        {
+            return false;
+        }
+
+        var offset = 2;
+        while (offset + 4 <= jpeg.Length && jpeg[offset] == 0xFF)
+        {
+            var marker = jpeg[offset + 1];
+            if (marker == 0xDA || marker == 0xD9)
+            {
+                break;
+            }
+
+            if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7))
+            {
+                offset += 2;
+                continue;
+            }
+
+            var length = (jpeg[offset + 2] << 8) | jpeg[offset + 3];
+            if (length < 2 || offset + 2 + length > jpeg.Length)
+            {
+                break;
+            }
+
+            if (marker == 0xE1
+                && length >= 8
+                && jpeg.AsSpan(offset + 4, 6).SequenceEqual("Exif\0\0"u8))
+            {
+                return true;
+            }
+
+            offset += 2 + length;
+        }
+
+        return false;
     }
 
     private static MultipartFormDataContent BuildPhotoForm(
@@ -479,7 +577,8 @@ public class ProfileEndpointsTests : IAsyncLifetime
         Assert.NotNull(body.PhotoUrl);
 
         var fileName = body.PhotoUrl!.Split('/').Last();
-        using var stored = await Image.LoadAsync(Path.Combine(_storageDir, fileName));
+        using var stored = SKBitmap.Decode(Path.Combine(_storageDir, fileName));
+        Assert.NotNull(stored);
         Assert.True(stored.Width <= 2048);
         Assert.True(stored.Height <= 2048);
         Assert.Equal(2048, stored.Width);
@@ -504,17 +603,19 @@ public class ProfileEndpointsTests : IAsyncLifetime
         Assert.EndsWith(".jpg", body.PhotoUrl);
 
         var fileName = body.PhotoUrl!.Split('/').Last();
-        using var stored = await Image.LoadAsync<Rgba32>(Path.Combine(_storageDir, fileName));
+        var storedPath = Path.Combine(_storageDir, fileName);
+        using var stored = SKBitmap.Decode(storedPath);
+        Assert.NotNull(stored);
 
         Assert.Equal(40, stored.Width);
         Assert.Equal(80, stored.Height);
-        Assert.Null(stored.Metadata.ExifProfile);
+        Assert.False(HasExifMetadata(await File.ReadAllBytesAsync(storedPath)));
 
-        var topPixel = stored[10, 10];
-        var bottomPixel = stored[10, 70];
-        Assert.True(topPixel.R > 180 && topPixel.G < 90 && topPixel.B < 90,
+        var topPixel = stored.GetPixel(10, 10);
+        var bottomPixel = stored.GetPixel(10, 70);
+        Assert.True(topPixel.Red > 180 && topPixel.Green < 90 && topPixel.Blue < 90,
             $"Se esperaba rojo arriba y llegó {topPixel}.");
-        Assert.True(bottomPixel.B > 180 && bottomPixel.R < 90 && bottomPixel.G < 90,
+        Assert.True(bottomPixel.Blue > 180 && bottomPixel.Red < 90 && bottomPixel.Green < 90,
             $"Se esperaba azul abajo y llegó {bottomPixel}.");
     }
 

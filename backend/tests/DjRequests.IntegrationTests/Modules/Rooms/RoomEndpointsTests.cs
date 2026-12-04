@@ -1149,6 +1149,281 @@ public class RoomEndpointsTests : IAsyncLifetime
 
     #endregion
 
+    #region PATCH MESSAGE
+
+    [Fact]
+    public async Task PatchMessage_SetNormalizesTextPersistsAndIncrementsVersion()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        FakeTime.UtcNow = FakeTime.UtcNow.AddMinutes(1);
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "  <b>Hola</b>\r\nmundo  ", version = room.Version });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+
+        var updated = await response.Content.ReadFromJsonAsync<RoomResponse>();
+        Assert.NotNull(updated);
+        Assert.Equal("<b>Hola</b>\nmundo", updated.DjMessage);
+        Assert.Equal(room.Version + 1, updated.Version);
+        AssertDateTimesEqual(FakeTime.UtcNow, updated.UpdatedAt!.Value);
+        AssertDateTimesEqual(room.StartsAt, updated.StartsAt);
+        AssertDateTimesEqual(room.EndsAt, updated.EndsAt);
+        AssertDateTimesEqual(room.PurgeAt, updated.PurgeAt);
+
+        await using var context = await _factory.CreateDbContextAsync();
+        var sala = await context.Salas.SingleAsync(s => s.Id == room.Id);
+        Assert.Equal("<b>Hola</b>\nmundo", sala.DjMessage);
+        Assert.Equal(room.Version + 1, sala.Version);
+    }
+
+    [Fact]
+    public async Task PatchMessage_ClearWithExplicitNull_RemovesMessage()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var setResponse = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje temporal", version = room.Version });
+        var set = await setResponse.Content.ReadFromJsonAsync<RoomResponse>();
+
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = (string?)null, version = set!.Version });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var updated = await response.Content.ReadFromJsonAsync<RoomResponse>();
+        Assert.Null(updated!.DjMessage);
+        Assert.Equal(set.Version + 1, updated.Version);
+    }
+
+    [Fact]
+    public async Task PatchMessage_WhitespaceOnly_BehavesAsRemoval()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var setResponse = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje", version = room.Version });
+        var set = await setResponse.Content.ReadFromJsonAsync<RoomResponse>();
+
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = " \r\n\t ", version = set!.Version });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var updated = await response.Content.ReadFromJsonAsync<RoomResponse>();
+        Assert.Null(updated!.DjMessage);
+        Assert.Equal(set.Version + 1, updated.Version);
+    }
+
+    [Fact]
+    public async Task PatchMessage_MissingMessage_Returns400WithNoStore()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var content = new StringContent(
+            JsonSerializer.Serialize(new { version = room.Version }),
+            Encoding.UTF8,
+            "application/json");
+        var response = await Client.PatchAsync($"/api/rooms/{room.Id}/message", content);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+
+        await using var context = await _factory.CreateDbContextAsync();
+        var sala = await context.Salas.SingleAsync(s => s.Id == room.Id);
+        Assert.Null(sala.DjMessage);
+        Assert.Equal(room.Version, sala.Version);
+    }
+
+    [Fact]
+    public async Task PatchMessage_InvalidType_Returns400()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = 42, version = room.Version });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PatchMessage_Exactly300Characters_Succeeds()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+        var message = new string('a', 300);
+
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message, version = room.Version });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var updated = await response.Content.ReadFromJsonAsync<RoomResponse>();
+        Assert.Equal(message, updated!.DjMessage);
+    }
+
+    [Fact]
+    public async Task PatchMessage_Over300Characters_Returns400_RoomUnchanged()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+        var message = new string('a', 301);
+
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message, version = room.Version });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        await using var context = await _factory.CreateDbContextAsync();
+        var sala = await context.Salas.SingleAsync(s => s.Id == room.Id);
+        Assert.Null(sala.DjMessage);
+        Assert.Equal(room.Version, sala.Version);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public async Task PatchMessage_VersionZeroOrNegative_Returns400(long version)
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje", version });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PatchMessage_ObsoleteVersion_Returns409()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje", version = 999L });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore == true);
+    }
+
+    [Fact]
+    public async Task PatchMessage_SameNormalizedMessage_DoesNotChangeVersionOrUpdatedAt()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var setResponse = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Hola\nmundo", version = room.Version });
+        var set = await setResponse.Content.ReadFromJsonAsync<RoomResponse>();
+
+        FakeTime.UtcNow = FakeTime.UtcNow.AddMinutes(1);
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "  Hola\nmundo  ", version = set!.Version });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var updated = await response.Content.ReadFromJsonAsync<RoomResponse>();
+        Assert.Equal(set.Version, updated!.Version);
+        AssertDateTimesEqual(set.UpdatedAt!.Value, updated.UpdatedAt!.Value);
+        Assert.Equal(set.DjMessage, updated.DjMessage);
+    }
+
+    [Fact]
+    public async Task PatchMessage_OtherDjRoom_Returns404()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var (client2, _) = await CreateSecondDjAsync();
+        var response = await client2.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje ajeno", version = room.Version });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PatchMessage_AfterEndWithinRetention_Returns200()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        FakeTime.UtcNow = room.EndsAt.AddHours(1);
+        await LoginAgainAsync();
+
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje posterior al fin", version = room.Version });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var updated = await response.Content.ReadFromJsonAsync<RoomResponse>();
+        Assert.Equal("Mensaje posterior al fin", updated!.DjMessage);
+    }
+
+    [Fact]
+    public async Task PatchMessage_AfterPurge_Returns404()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        FakeTime.UtcNow = room.PurgeAt;
+        await LoginAgainAsync();
+
+        var response = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje caducado", version = room.Version });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PatchMessage_ConcurrentSameVersion_OneSucceedsOne409()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var task1 = Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje A", version = room.Version });
+        var task2 = Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje B", version = room.Version });
+
+        var responses = await Task.WhenAll(task1, task2);
+        var statusCodes = responses.Select(r => (int)r.StatusCode).OrderBy(c => c).ToArray();
+
+        Assert.Equal(new[] { 200, 409 }, statusCodes);
+
+        await using var context = await _factory.CreateDbContextAsync();
+        var sala = await context.Salas.SingleAsync(s => s.Id == room.Id);
+        Assert.True(sala.DjMessage is "Mensaje A" or "Mensaje B");
+        Assert.Equal(room.Version + 1, sala.Version);
+    }
+
+    [Fact]
+    public async Task UpdateAndState_PreserveDjMessage()
+    {
+        await RegisterAndLoginAsync();
+        var room = await CreateRoomAsync();
+
+        var messageResponse = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/message",
+            new { message = "Mensaje conservado", version = room.Version });
+        var withMessage = await messageResponse.Content.ReadFromJsonAsync<RoomResponse>();
+
+        var updateResponse = await Client.PutAsJsonAsync($"/api/rooms/{room.Id}",
+            new UpdateRoomRequest(withMessage!.Version, "Sala Renombrada",
+                FormatIso(room.StartsAt), FormatIso(room.EndsAt), room.Timezone));
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+        var afterUpdate = await updateResponse.Content.ReadFromJsonAsync<RoomResponse>();
+        Assert.Equal("Mensaje conservado", afterUpdate!.DjMessage);
+
+        var stateResponse = await Client.PatchAsJsonAsync($"/api/rooms/{room.Id}/state",
+            new UpdateRoomStateRequest("pausada", afterUpdate.Version));
+        Assert.Equal(HttpStatusCode.OK, stateResponse.StatusCode);
+        var afterState = await stateResponse.Content.ReadFromJsonAsync<RoomResponse>();
+        Assert.Equal("Mensaje conservado", afterState!.DjMessage);
+    }
+
+    #endregion
+
     #region SUSPENDED DJ
 
     [Fact]

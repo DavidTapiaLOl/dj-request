@@ -1,0 +1,106 @@
+<app-admin-header section="DJs" />
+
+<main class="app-main page-enter">
+  <a class="button button--ghost button--small detail-back" routerLink="/djs">
+    Volver a DJs
+  </a>
+
+  @if (loading()) {
+    <section class="detail-card" role="status">
+      <div class="state-block">
+        <span class="spinner" aria-hidden="true"></span>
+        <p>Cargando detalle del DJ…</p>
+      </div>
+    </section>
+  } @else if (error(); as loadError) {
+    <section class="detail-card" role="alert">
+      <div class="state-block">
+        <h2>No se pudo cargar el detalle</h2>
+        <p>{{ loadError.message }}</p>
+        <button
+          type="button"
+          class="button button--secondary button--small"
+          [disabled]="loading()"
+          (click)="load()"
+        >
+          Reintentar
+        </button>
+      </div>
+    </section>
+  } @else if (dj(); as detail) {
+    <article class="detail-card" aria-labelledby="dj-detail-title">
+      <div class="detail-grid">
+        <div>
+          @if (photoSrc(); as photo) {
+            <div class="profile-photo">
+              <img
+                [src]="photo"
+                [alt]="'Foto de ' + detail.artistName"
+                (error)="photoFailed.set(true)"
+              >
+            </div>
+          } @else {
+            <div class="profile-photo" aria-hidden="true">{{ initial() }}</div>
+          }
+        </div>
+
+        <div>
+          <h1 id="dj-detail-title" class="detail-title">{{ detail.artistName }}</h1>
+          <p class="detail-subtitle">{{ detail.email }}</p>
+
+          <div class="detail-meta">
+            <app-state-badge [estado]="detail.estado" />
+            <span class="muted">Alta: {{ formatDate(detail.createdAt) }}</span>
+          </div>
+
+          <dl class="detail-facts">
+            <div class="detail-fact">
+              <dt>Año de inicio</dt>
+              <dd>{{ detail.startYear ?? 'No indicado' }}</dd>
+            </div>
+            <div class="detail-fact">
+              <dt>Estado de la cuenta</dt>
+              <dd>{{ detail.estado === 'activo' ? 'Activo' : 'Suspendido' }}</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+
+      <section class="detail-section">
+        <h2>Sobre el DJ</h2>
+        @if (detail.description) {
+          <p>{{ detail.description }}</p>
+        } @else {
+          <p class="muted">Sin descripción.</p>
+        }
+      </section>
+
+      <section class="detail-section">
+        <h2>Redes sociales</h2>
+        @if (socials().length > 0) {
+          <ul class="social-list">
+            @for (social of socials(); track social.label) {
+              <li>
+                <button
+                  type="button"
+                  class="link-button"
+                  [disabled]="openingUrl() !== null"
+                  (click)="openExternal(social.url)"
+                >
+                  {{ social.label }}
+                  <span class="sr-only">(se abre en el navegador)</span>
+                </button>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="muted">Sin redes sociales indicadas.</p>
+        }
+
+        @if (externalError(); as socialError) {
+          <p class="form__error" role="alert">{{ socialError }}</p>
+        }
+      </section>
+    </article>
+  }
+</main>

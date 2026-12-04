@@ -20,6 +20,7 @@ public class SalaMap : IEntityTypeConfiguration<Sala>
         builder.Property(e => e.StartsAt).HasColumnName("starts_at").IsRequired();
         builder.Property(e => e.EndsAt).HasColumnName("ends_at").IsRequired();
         builder.Property(e => e.Timezone).HasColumnName("timezone").HasMaxLength(64).HasDefaultValue("America/Mexico_City").IsRequired();
+        builder.Property(e => e.DjMessage).HasColumnName("dj_message").HasMaxLength(300);
         builder.Property(e => e.PurgeAt).HasColumnName("purge_at").IsRequired();
         builder.Property(e => e.MaxSolicitudesSesion).HasColumnName("max_solicitudes_sesion").HasDefaultValue(10).IsRequired();
         builder.Property(e => e.MaxPlaylistsSesion).HasColumnName("max_playlists_sesion").HasDefaultValue(2).IsRequired();

@@ -15,6 +15,7 @@ function makeRoom(id: string): RoomMinimal {
     startsAt: new Date(Date.now() - 3_600_000).toISOString(),
     endsAt: new Date(Date.now() + 3_600_000).toISOString(),
     timezone: 'America/Mexico_City',
+    djMessage: null,
     canReceiveRequests: true,
     maxSolicitudesSesion: 10,
     maxPlaylistsSesion: 2,

@@ -208,3 +208,5 @@ Estas reglas requieren administrador. Si no las aplicaste, no aparecerán en la 
 - Sin APK en esta tarea.
 - Sin port forwarding, sin exponer PostgreSQL, sin desactivar el firewall.
 - El enlace usa HTTP LAN solo en `Development`; producción sigue exigiendo HTTPS.
+- En HTTP LAN, Safari y otros navegadores pueden ocultar o rechazar Web Share y Clipboard porque el origen no es un contexto seguro. La app debe mostrar el `inviteUrl` seleccionable; no es válido concluir que Android/iOS nativos fallan a partir de esa prueba web.
+- Cuando exista un dominio público, configurar `Frontend__BaseUrl` con su origen HTTPS, verificar CORS/WebSocket y probar QR, `/join/{codigo}`, compartir y copiar. Hasta entonces se conserva la IP LAN actual y no se inventa un dominio.

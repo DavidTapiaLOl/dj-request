@@ -40,7 +40,7 @@
         @if (dj.photoUrl) {
           <img
             class="profile__photo"
-            [src]="dj.photoUrl"
+            [src]="resolveMediaUrl(dj.photoUrl)"
             [alt]="'Foto de ' + dj.artistName"
           />
         } @else {

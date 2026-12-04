@@ -16,6 +16,27 @@ export const colors = {
   danger: "#F87171",
 } as const;
 
+export const neon = {
+  tones: {
+    primary: { border: "#D8B4FE", glow: "139, 92, 246" },
+    success: { border: "#86EFAC", glow: "74, 222, 128" },
+    warning: { border: "#FDE68A", glow: "251, 191, 36" },
+    danger: { border: "#FCA5A5", glow: "248, 113, 113" },
+  },
+  intensity: {
+    strong: {
+      normal: { inner: 10, outer: 16, innerOpacity: 0.62, outerOpacity: 0.34 },
+      hover: { inner: 12, outer: 16, innerOpacity: 0.78, outerOpacity: 0.42 },
+      pressed: { inner: 14, outer: 16, innerOpacity: 0.88, outerOpacity: 0.5 },
+    },
+    subtle: {
+      normal: { inner: 6, outer: 12, innerOpacity: 0.45, outerOpacity: 0.24 },
+      hover: { inner: 7, outer: 12, innerOpacity: 0.55, outerOpacity: 0.3 },
+      pressed: { inner: 8, outer: 12, innerOpacity: 0.65, outerOpacity: 0.34 },
+    },
+  },
+} as const;
+
 export const spacing = {
   xs: 4,
   sm: 8,
@@ -58,6 +79,7 @@ export const layout = {
 
 export const theme = {
   colors,
+  neon,
   spacing,
   radius,
   typography,

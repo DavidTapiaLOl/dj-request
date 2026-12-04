@@ -1,0 +1,25 @@
+<header class="app-header">
+  <div class="app-header__inner">
+    <a class="app-header__brand" routerLink="/djs" aria-label="DJ Requests, ir al listado de DJs">
+      <app-brand-logo />
+    </a>
+
+    <span class="app-header__section" aria-hidden="true">/</span>
+    <span class="app-header__section">{{ section() }}</span>
+
+    <div class="app-header__account">
+      <span class="app-header__name">
+        {{ admin()?.name ?? 'Administrador' }}
+        <span class="app-header__hint">{{ admin()?.email }}</span>
+      </span>
+      <button
+        type="button"
+        class="button button--ghost button--small"
+        [disabled]="signingOut()"
+        (click)="signOut()"
+      >
+        {{ signingOut() ? 'Cerrando sesión…' : 'Cerrar sesión' }}
+      </button>
+    </div>
+  </div>
+</header>

@@ -43,6 +43,13 @@
       <p class="room__meta">{{ schedule() }}</p>
     </section>
 
+    @if (djMessage(); as message) {
+      <section class="panel" aria-label="Mensaje del DJ">
+        <p class="eyebrow">MENSAJE DEL DJ</p>
+        <p class="dj-message__text">{{ message }}</p>
+      </section>
+    }
+
     <section class="panel request">
       <h2 class="section__title">
         {{ mode() === 'playlist' ? 'Comparte tu playlist' : '¿Qué quieres escuchar?' }}

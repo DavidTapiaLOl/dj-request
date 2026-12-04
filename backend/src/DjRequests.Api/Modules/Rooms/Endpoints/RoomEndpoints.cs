@@ -6,6 +6,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
+using DjRequests.Api.Modules.Common;
 using DjRequests.Api.Modules.Rooms.Dtos;
 using DjRequests.Api.Modules.Rooms.Options;
 using DjRequests.Api.Modules.Rooms.Services;
@@ -68,6 +69,14 @@ public static class RoomEndpoints
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
             .Produces<ProblemDetails>(StatusCodes.Status409Conflict);
+
+        group.MapPatch("/{id:guid}/message", UpdateMessageAsync)
+            .WithName("UpdateRoomMessage")
+            .Produces<RoomResponse>(StatusCodes.Status200OK)
+            .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
+            .Produces<ProblemDetails>(StatusCodes.Status409Conflict)
+            .WithNoStore();
     }
 
     private static Guid GetDjId(ClaimsPrincipal user)
@@ -671,6 +680,118 @@ public static class RoomEndpoints
 
     #endregion
 
+    #region PATCH MESSAGE
+
+    private static async Task<IResult> UpdateMessageAsync(
+        Guid id,
+        UpdateRoomMessageRequest request,
+        DjRequestsDbContext context,
+        ClaimsPrincipal user,
+        TimeProvider timeProvider,
+        IOptions<FrontendUrlOptions> frontendOptions)
+    {
+        var djId = GetDjId(user);
+        var errors = new Dictionary<string, string[]>();
+
+        if (request.Version <= 0)
+        {
+            errors["Version"] = new[] { "version debe ser un entero positivo." };
+        }
+
+        string? message = null;
+        if (request.Message.ValueKind == JsonValueKind.Undefined)
+        {
+            errors["Message"] = new[] { "message es obligatorio; usa null para quitar el mensaje." };
+        }
+        else if (request.Message.ValueKind is not (JsonValueKind.Null or JsonValueKind.String))
+        {
+            errors["Message"] = new[] { "message debe ser texto o null." };
+        }
+        else if (request.Message.ValueKind == JsonValueKind.String)
+        {
+            var normalized = NormalizeDjMessage(request.Message.GetString() ?? string.Empty);
+            if (normalized.Length > 300)
+            {
+                errors["Message"] = new[] { "El mensaje no puede superar los 300 caracteres." };
+            }
+            else
+            {
+                message = normalized.Length == 0 ? null : normalized;
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            return Results.ValidationProblem(errors);
+        }
+
+        await using var transaction = await context.Database.BeginTransactionAsync();
+
+        var lockedSalas = await context.Salas
+            .FromSqlRaw("SELECT * FROM salas WHERE id = {0} FOR UPDATE", id)
+            .ToListAsync();
+
+        var sala = lockedSalas.SingleOrDefault();
+
+        if (sala is null || sala.DjId != djId || sala.PurgeAt <= timeProvider.GetUtcNow())
+        {
+            await transaction.RollbackAsync();
+            return Results.Problem(
+                detail: "Sala no encontrada, ajena o caducada.",
+                statusCode: StatusCodes.Status404NotFound,
+                title: "Sala no encontrada",
+                type: "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5");
+        }
+
+        if (sala.Version != request.Version)
+        {
+            await transaction.RollbackAsync();
+            return Results.Problem(
+                detail: "La version de la sala no coincide con la version enviada.",
+                statusCode: StatusCodes.Status409Conflict,
+                title: "Version obsoleta",
+                type: "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.10");
+        }
+
+        var now = timeProvider.GetUtcNow();
+        if (string.Equals(sala.DjMessage, message, StringComparison.Ordinal))
+        {
+            await transaction.RollbackAsync();
+            return Results.Ok(BuildRoomResponse(sala, now, frontendOptions.Value));
+        }
+
+        sala.DjMessage = message;
+        sala.Version = request.Version + 1;
+        sala.UpdatedAt = now;
+
+        try
+        {
+            await context.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await transaction.RollbackAsync();
+            return Results.Problem(
+                detail: "La version de la sala no coincide con la version enviada.",
+                statusCode: StatusCodes.Status409Conflict,
+                title: "Version obsoleta",
+                type: "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.10");
+        }
+
+        return Results.Ok(BuildRoomResponse(sala, timeProvider.GetUtcNow(), frontendOptions.Value));
+    }
+
+    private static string NormalizeDjMessage(string message)
+    {
+        return message
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Trim();
+    }
+
+    #endregion
+
     private static RoomResponse BuildRoomResponse(Entities.Sala sala, DateTimeOffset now, FrontendUrlOptions frontendOptions)
     {
         var hasEnded = now >= sala.EndsAt;
@@ -690,6 +811,7 @@ public static class RoomEndpoints
             sala.Timezone,
             sala.PurgeAt,
             sala.Version,
+            sala.DjMessage,
             sala.CreatedAt,
             sala.UpdatedAt,
             sala.MaxSolicitudesSesion,

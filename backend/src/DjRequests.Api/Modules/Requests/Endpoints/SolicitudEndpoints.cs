@@ -29,7 +29,7 @@ public static class SolicitudEndpoints
         guestGroup.MapPost("", CreateForGuestAsync)
             .WithName("CreateSolicitudAsGuest")
             .RequireRateLimiting("guest-create")
-            .Produces<SolicitudResponse>(StatusCodes.Status201Created)
+            .Produces<GuestSolicitudResponse>(StatusCodes.Status201Created)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status401Unauthorized)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
@@ -38,22 +38,31 @@ public static class SolicitudEndpoints
         guestGroup.MapGet("", ListForGuestAsync)
             .WithName("ListSolicitudesAsGuest")
             .RequireRateLimiting("guest-get")
-            .Produces<SolicitudPageResponse>(StatusCodes.Status200OK)
+            .Produces<GuestSolicitudPageResponse>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status401Unauthorized)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound);
 
         // === Endpoints de DJ ===
         var djGroup = app.MapGroup("/api/rooms/{roomId:guid}/requests")
             .WithTags("Requests")
-            .RequireAuthorization("ActiveDj");
+            .RequireAuthorization("ActiveDj")
+            .WithNoStore();
 
         djGroup.MapGet("", ListForDjAsync)
             .WithName("ListSolicitudesAsDj")
             .Produces<SolicitudPageResponse>(StatusCodes.Status200OK)
+            .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound);
 
         djGroup.MapPatch("/{solicitudId:guid}", UpdateStateAsync)
             .WithName("UpdateSolicitudState")
+            .Produces<SolicitudResponse>(StatusCodes.Status200OK)
+            .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
+            .Produces<ProblemDetails>(StatusCodes.Status409Conflict);
+
+        djGroup.MapPatch("/{solicitudId:guid}/highlight", UpdateHighlightAsync)
+            .WithName("UpdateSolicitudHighlight")
             .Produces<SolicitudResponse>(StatusCodes.Status200OK)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
@@ -307,13 +316,14 @@ public static class SolicitudEndpoints
 
     private static async Task<IResult> ListForDjAsync(
         Guid roomId,
-        DjRequestsDbContext context,
         ClaimsPrincipal user,
         ISolicitudService solicitudService,
         TimeProvider timeProvider,
         CancellationToken cancellationToken,
+        string? search = null,
         string? estado = null,
         short? generoId = null,
+        bool highlightedOnly = false,
         int page = 1,
         int pageSize = 20)
     {
@@ -327,7 +337,56 @@ public static class SolicitudEndpoints
             });
         }
 
-        var result = await solicitudService.ListForDjAsync(roomId, djId, estado, generoId, page, pageSize, timeProvider, cancellationToken);
+        string? normalizedSearch = null;
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            normalizedSearch = search.Trim();
+            if (normalizedSearch.Contains('\0'))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["search"] = ["La búsqueda contiene un carácter no válido."]
+                });
+            }
+            if (normalizedSearch.Length > SolicitudService.MaxSearchLength)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["search"] =
+                    [
+                        $"La búsqueda no puede superar los {SolicitudService.MaxSearchLength} caracteres."
+                    ]
+                });
+            }
+        }
+
+        string? normalizedEstado = null;
+        if (!string.IsNullOrWhiteSpace(estado))
+        {
+            normalizedEstado = estado.Trim().ToLowerInvariant();
+            if (!SolicitudService.ValidStates.Contains(normalizedEstado))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["estado"] =
+                    [
+                        $"Estado inválido. Estados permitidos: {string.Join(", ", SolicitudService.ValidStates)}."
+                    ]
+                });
+            }
+        }
+
+        var result = await solicitudService.ListForDjAsync(
+            roomId,
+            djId,
+            normalizedSearch,
+            normalizedEstado,
+            generoId,
+            highlightedOnly,
+            page,
+            pageSize,
+            timeProvider,
+            cancellationToken);
 
         if (!result.Success)
         {
@@ -368,6 +427,47 @@ public static class SolicitudEndpoints
             return result.ErrorCode switch
             {
                 "Estado" or "Version" or "Transition" => Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    [result.ErrorCode!] = new[] { result.ErrorMessage! }
+                }),
+                "VersionObsoleta" or "Concurrencia" => Results.Problem(
+                    result.ErrorMessage, statusCode: StatusCodes.Status409Conflict, title: "Conflicto"),
+                "RoomNotFound" or "SolicitudNotFound" => Results.Problem(result.ErrorMessage, statusCode: 404, title: "No encontrado"),
+                _ => Results.Problem("Error inesperado.", statusCode: 500)
+            };
+        }
+
+        return Results.Ok(result.Response);
+    }
+
+    #endregion
+
+    #region PATCH /api/rooms/{roomId}/requests/{solicitudId}/highlight
+
+    private static async Task<IResult> UpdateHighlightAsync(
+        Guid roomId,
+        Guid solicitudId,
+        UpdateSolicitudHighlightRequest request,
+        ClaimsPrincipal user,
+        ISolicitudService solicitudService,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        var djId = GetDjId(user);
+
+        var result = await solicitudService.UpdateHighlightAsync(
+            roomId,
+            solicitudId,
+            djId,
+            request,
+            timeProvider,
+            cancellationToken);
+
+        if (!result.Success)
+        {
+            return result.ErrorCode switch
+            {
+                "IsHighlighted" or "Version" => Results.ValidationProblem(new Dictionary<string, string[]>
                 {
                     [result.ErrorCode!] = new[] { result.ErrorMessage! }
                 }),

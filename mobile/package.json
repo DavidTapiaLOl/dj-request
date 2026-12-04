@@ -8,12 +8,15 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "web:lan": "expo start --web --host lan --port 8081",
+    "test:requests": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/request-list-state.test.mjs tests/room-realtime-coordinator.test.mjs",
+    "test:share": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/room-invite-sharing.test.mjs",
     "lint": "npx expo lint",
     "typecheck": "npx tsc --noEmit"
   },
   "dependencies": {
     "@expo/vector-icons": "^14.0.2",
     "@hookform/resolvers": "^5.9.2",
+    "@microsoft/signalr": "10.0.11",
     "@react-native-async-storage/async-storage": "1.23.1",
     "@react-native-community/datetimepicker": "8.0.1",
     "date-fns-tz": "^3.2.0",

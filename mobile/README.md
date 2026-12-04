@@ -11,8 +11,23 @@ Demo para presentación mañana usando Expo Go, sin APK ni publicación.
 - [x] Crear sala con validación de fechas y zona horaria
 - [x] Detalle de sala con QR y compartir
 - [x] Cambio de estado (pausar/reabrir/cerrar)
+- [x] Solicitudes con búsqueda, filtro por estado y paginación por criterios
+- [x] Destacar solicitudes y filtrar solo destacadas
+- [x] Preferencias globales de género independientes de los filtros
+- [x] Mensaje del DJ por sala con edición, eliminación y borrador conservado
+- [x] Solicitudes en tiempo real con SignalR, reconexión y reconciliación HTTP
 - [ ] Probar en dispositivo físico
-- [ ] Validar refresco de token
+- [ ] Validar SignalR y refresh opaco en Android/iPhone físicos
+
+## API publica (beta)
+
+Para usar una API desplegada, crear `mobile/.env` con:
+
+```text
+EXPO_PUBLIC_API_URL=https://api.example.com
+```
+
+No incluir claves de Supabase ni secretos en variables `EXPO_PUBLIC_*`. La app exige esta variable y falla de forma explicita si falta. Para web, `npx expo export --platform web`; una exportacion correcta no acredita el funcionamiento en Android/iPhone fisicos. Guia completa: `../docs/DEPLOY_BETA.md`.
 
 ## Requisitos previos
 
@@ -67,6 +82,14 @@ Debe responder con `"live"`.
 
 ## Recorrido de la demo
 
+### Tiempo real
+- Dependencia oficial fijada: `@microsoft/signalr` 10.0.11, última versión npm disponible al 4 de diciembre de 2026.
+- Se conecta una sola vez al enfocar el detalle con la app activa. Segundo plano, pestaña web oculta y logout detienen conexión, listeners y reintentos.
+- Tras conectar o reconectar primero se suscribe y después sincroniza por HTTP. Eventos durante una carga provocan otra sincronización; ráfagas se agrupan durante 300 ms.
+- La sincronización conserva búsqueda, estado, "Solo destacadas" y todas las páginas cargadas. No recarga playlists; solo una alta refresca preferencias por género.
+- El canal no garantiza exactamente una vez ni recupera eventos perdidos. "Actualizar" y "Reintentar" permanecen disponibles.
+- Expo web fue compilado; la compatibilidad nativa se apoya en el cliente JavaScript sin módulos nativos, pero requiere prueba real pendiente en Android/iPhone.
+
 ### 1. Registro
 1. Abrir la app en Expo Go
 2. Ir a "Registrarse"
@@ -99,16 +122,23 @@ Debe responder con `"live"`.
 
 ### 5. Detalle de sala
 1. Muestra: nombre, código, estado, fechas, caducidad
-2. QR código generado localmente desde `inviteUrl`
-3. Botón "Compartir código" - usa Share API de React Native
-4. Nota discreta: "La web de invitados aún está pendiente. El QR no permite pedir canciones en esta entrega."
-5. Botones de estado:
+2. QR generado localmente con el `inviteUrl` exacto entregado por la API
+3. "Compartir enlace" abre Web Share en web o Share de React Native en Android/iOS; cancelar es neutral y no se presenta como error ni como entrega confirmada
+4. En Expo web, "Copiar enlace" solo confirma después de escribir en el portapapeles. Si compartir o copiar no están disponibles, muestra el mismo `inviteUrl` como texto seleccionable
+5. Android incluye la URL completa en `message`; iOS entrega el texto y la propiedad `url` por separado
+6. Botones de estado:
    - **Pausar**: PATCH /state con state="pausada"
    - **Reabrir**: PATCH /state con state="abierta" (solo antes del fin)
    - **Cerrar**: PATCH /state con state="cerrada" (confirma antes de ejecutar)
-6. Si hay conflicto 409: "La sala cambió, datos actualizados" - recargar datos
-7. Deshabilitar todos los cambios si `hasEnded` es true
-8. No confundir estado "abierta" con evento todavía vigente
+7. Si hay conflicto 409: "La sala cambió, datos actualizados" - recargar datos
+8. Deshabilitar todos los cambios si `hasEnded` es true
+9. No confundir estado "abierta" con evento todavía vigente
+10. En la pestaña "Solicitudes", buscar por canción o artista y filtrar por Todas, Pendientes, Aceptadas, Reproducidas o Rechazadas
+11. Tocar la estrella de una tarjeta para destacarla o quitar el destacado; el valor se conserva al refrescar y se elimina con la solicitud
+12. Usar el toggle "Solo destacadas" junto con la búsqueda y el estado; si no hay destacadas se muestra "Aún no tienes solicitudes destacadas"
+13. "Cargar más" y "Actualizar" conservan los criterios; cambiar de sala los restablece
+14. Las preferencias del público representan todas las solicitudes y no cambian al buscar, filtrar o destacar
+15. En la tarjeta "Mensaje del DJ", añade o edita un texto de hasta 300 caracteres, guárdalo o quítalo con confirmación; un 409 conserva el borrador y actualiza la versión de la sala
 
 ### 6. Cerrar sesión
 1. En cualquier pantalla, ir a la opción de logout
@@ -117,6 +147,14 @@ Debe responder con `"live"`.
 4. No afirma revocación del token en servidor
 
 ## Comandos útiles
+
+### Verificar mensaje, búsqueda y coordinación de solicitudes
+```cmd
+cd C:\Users\juand\dj-requests\mobile
+npm run test:requests
+npm run typecheck
+npm run lint
+```
 
 ### Ver IPv4 LAN de Windows
 ```cmd

@@ -25,7 +25,6 @@ public static class AdministrationServiceCollectionExtensions
         services.AddDbContext<AdminDbContext>(options =>
             AdminDbContext.UseAdminStore(options, configuration.GetConnectionString("DefaultConnection")));
 
-        services.AddDataProtection();
         services.AddIdentityCore<AdminAccount>(options =>
             {
                 options.Password.RequiredLength = 12;

@@ -502,6 +502,7 @@ export default function EditProfileScreen() {
 
                 <AppButton
                   title="Guardar cambios"
+                  appearance="neon"
                   onPress={handleSubmit}
                   loading={isSaving}
                   disabled={isBusy}
@@ -540,10 +541,12 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
+    marginHorizontal: -spacing.lg,
   },
   scrollContent: {
     flexGrow: 1,
     alignItems: "center",
+    paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     paddingBottom: spacing.xxl,
   },

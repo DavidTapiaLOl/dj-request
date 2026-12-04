@@ -97,6 +97,11 @@ export class RoomPage implements OnInit {
     return state ? `badge badge--${state}` : 'badge';
   });
 
+  readonly djMessage = computed(() => {
+    const message = this.room()?.djMessage ?? '';
+    return message.trim().length > 0 ? message : null;
+  });
+
   readonly unavailableReason = computed(() => {
     const room = this.room();
     if (!room || room.canReceiveRequests) return null;
@@ -110,6 +115,8 @@ export class RoomPage implements OnInit {
   });
 
   private session: GuestSession | null = null;
+  private roomRequestId = 0;
+  private listRequestId = 0;
   private pendingAttempt: { fingerprint: string; idempotencyKey: string } | null = null;
   private pendingPlaylistAttempt: { fingerprint: string; idempotencyKey: string } | null = null;
 
@@ -383,19 +390,22 @@ export class RoomPage implements OnInit {
   private async loadRoom(): Promise<void> {
     if (!this.session) return;
 
+    const requestId = ++this.roomRequestId;
     this.loadingRoom.set(true);
     this.roomError.set(null);
     try {
       const response = await firstValueFrom(
         this.rooms.getRoom(this.session.room.id, this.session.guestToken),
       );
+      if (requestId !== this.roomRequestId) return;
       this.room.set(response.room);
       this.sessions.updateExpiry(this.session.room.id, response.expiresAt);
       this.session = { ...this.session, expiresAt: response.expiresAt, room: response.room };
     } catch (error) {
+      if (requestId !== this.roomRequestId) return;
       this.handleLoadError(error, (message) => this.roomError.set(message));
     } finally {
-      this.loadingRoom.set(false);
+      if (requestId === this.roomRequestId) this.loadingRoom.set(false);
     }
   }
 
@@ -428,6 +438,7 @@ export class RoomPage implements OnInit {
   private async fetchList(page: number, replace: boolean): Promise<void> {
     if (!this.session) return;
 
+    const requestId = ++this.listRequestId;
     if (replace) {
       this.loadingList.set(true);
     } else {
@@ -439,15 +450,19 @@ export class RoomPage implements OnInit {
       const response = await firstValueFrom(
         this.rooms.listRequests(this.session.room.id, this.session.guestToken, page, PAGE_SIZE),
       );
+      if (requestId !== this.listRequestId) return;
       this.items.set(replace ? response.items : [...this.items(), ...response.items]);
       this.page.set(response.page);
       this.hasMore.set(response.hasMore);
       this.totalCount.set(response.totalCount);
     } catch (error) {
+      if (requestId !== this.listRequestId) return;
       this.handleLoadError(error, (message) => this.listError.set(message));
     } finally {
-      this.loadingList.set(false);
-      this.loadingMore.set(false);
+      if (requestId === this.listRequestId) {
+        this.loadingList.set(false);
+        this.loadingMore.set(false);
+      }
     }
   }
 

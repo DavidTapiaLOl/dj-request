@@ -4,9 +4,12 @@ public sealed class FileStorageOptions
 {
     public const string SectionName = "FileStorage";
 
-    public string Path { get; set; } = "storage/profiles";
+    public const string LocalProvider = "Local";
+    public const string SupabaseProvider = "Supabase";
 
-    public string? PublicUrlBase { get; set; }
+    public string Provider { get; set; } = LocalProvider;
+
+    public string Path { get; set; } = "storage/profiles";
 
     public int MaxFileSizeBytes { get; set; } = 5 * 1024 * 1024;
 

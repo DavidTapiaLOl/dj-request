@@ -5,6 +5,7 @@ export interface RoomMinimal {
   startsAt: string;
   endsAt: string;
   timezone: string;
+  djMessage: string | null;
   canReceiveRequests: boolean;
   maxSolicitudesSesion: number;
   maxPlaylistsSesion: number;
