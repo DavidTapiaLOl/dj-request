@@ -11,9 +11,13 @@ namespace DjRequests.IntegrationTests.Modules.Profiles;
 public class SupabaseFileStorageTests
 {
     private const string Bucket = "profile-photos";
-    private const string ServiceRoleKey = "service-role-key";
+    private const string SecretKey = "sb_secret_test_key";
+    private const string LegacyServiceRoleKey =
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.firma";
 
-    private static SupabaseFileStorage CreateStorage(RecordingHandler handler)
+    private static SupabaseFileStorage CreateStorage(
+        RecordingHandler handler,
+        string key = SecretKey)
     {
         var httpClient = new HttpClient(handler)
         {
@@ -25,7 +29,7 @@ public class SupabaseFileStorageTests
             Options.Create(new SupabaseStorageOptions
             {
                 Url = "https://project.supabase.co",
-                ServiceRoleKey = ServiceRoleKey,
+                ServiceRoleKey = key,
                 StorageBucket = Bucket,
                 TimeoutSeconds = 30
             }),
@@ -49,13 +53,65 @@ public class SupabaseFileStorageTests
         Assert.Equal(
             $"https://project.supabase.co/storage/v1/object/{Bucket}/{fileName}",
             handler.LastRequest.RequestUri!.ToString());
-        Assert.Equal(ServiceRoleKey, handler.LastRequest.Headers.GetValues("apikey").Single());
-        Assert.Equal(
-            new AuthenticationHeaderValue("Bearer", ServiceRoleKey),
-            handler.LastRequest.Headers.Authorization);
+        Assert.Equal(SecretKey, handler.LastRequest.Headers.GetValues("apikey").Single());
+        Assert.Null(handler.LastRequest.Headers.Authorization);
         Assert.Equal("false", handler.LastRequest.Headers.GetValues("x-upsert").Single());
         Assert.Equal("image/png", handler.LastRequest.Content!.Headers.ContentType!.MediaType);
         Assert.Equal(new byte[] { 1, 2, 3 }, handler.LastBody);
+    }
+
+    [Fact]
+    public async Task Clave_sb_secret_usa_solo_apikey_en_subida_lectura_y_borrado()
+    {
+        var handler = new RecordingHandler
+        {
+            Response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([1])
+            }
+        };
+        var storage = CreateStorage(handler);
+        var fileName = $"{Guid.NewGuid():N}.png";
+
+        await storage.SaveAsync([1], ".png");
+        Assert.Equal(SecretKey, handler.LastRequest!.Headers.GetValues("apikey").Single());
+        Assert.Null(handler.LastRequest.Headers.Authorization);
+
+        handler.Response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent([1])
+        };
+        await using var stream = await storage.OpenReadAsync(fileName);
+        Assert.NotNull(stream);
+        Assert.Equal(SecretKey, handler.LastRequest!.Headers.GetValues("apikey").Single());
+        Assert.Null(handler.LastRequest.Headers.Authorization);
+
+        handler.Response = new HttpResponseMessage(HttpStatusCode.OK);
+        await storage.DeleteAsync(fileName);
+        Assert.Equal(SecretKey, handler.LastRequest!.Headers.GetValues("apikey").Single());
+        Assert.Null(handler.LastRequest.Headers.Authorization);
+    }
+
+    [Fact]
+    public async Task Clave_legacy_service_role_se_envia_en_apikey_y_Authorization()
+    {
+        var handler = new RecordingHandler
+        {
+            Response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([1])
+            }
+        };
+        var storage = CreateStorage(handler, LegacyServiceRoleKey);
+
+        await storage.SaveAsync([1], ".png");
+
+        Assert.Equal(
+            LegacyServiceRoleKey,
+            handler.LastRequest!.Headers.GetValues("apikey").Single());
+        Assert.Equal(
+            new AuthenticationHeaderValue("Bearer", LegacyServiceRoleKey),
+            handler.LastRequest.Headers.Authorization);
     }
 
     [Fact]

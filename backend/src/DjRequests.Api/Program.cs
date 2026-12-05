@@ -250,7 +250,7 @@ builder.Services.AddCors(options =>
             policy
                 .WithOrigins(allowedClientOrigins.ToArray())
                 .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-                .WithHeaders("Content-Type", "Authorization", "X-Requested-With", "X-SignalR-User-Agent")
+                .WithHeaders("Content-Type", "Authorization", "X-Requested-With", "X-SignalR-User-Agent", "X-Guest-Token")
                 .WithExposedHeaders("Retry-After");
         });
     });

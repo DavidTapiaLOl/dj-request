@@ -2,9 +2,28 @@
 
 ## Estado
 
-Preparación local completada en código y configuración. **No se ha desplegado nada**, no se han aplicado migraciones a bases reales y no se ha contratado ningún servicio. Render, Supabase, Cloudflare y un Android físico siguen sin verificarse.
+Preparación local completada en código y configuración. **El usuario confirmó** que creó el proyecto de Supabase, el bucket privado `profile-photos`, aplicó el endurecimiento de `docs/sql/supabase-hardening.sql` y las migraciones en la base real. Esa confirmación es del usuario; **este agente no verificó** el proyecto, el bucket, los grants ni el historial de migraciones.
+
+**Render y Cloudflare Pages todavía no están desplegados.** Tampoco se verificaron HTTPS público, CORS/WebSocket real, Storage real ni un Android/iPhone físico. En esta tarea no se aplicaron migraciones ni se ejecutó la provisión de administrador. Los avisos NU1902/NU1903 de dependencias quedaron cerrados; ver [Avisos de dependencias y runtime](#avisos-de-dependencias-y-runtime).
 
 El procesamiento de fotos usa `SkiaSharp` 4.159.0 (MIT) con `SkiaSharp.NativeAssets.Linux.NoDependencies`; `dotnet publish -c Release` y la imagen Docker no requieren licencia comercial ni secretos de build.
+
+## Avisos de dependencias y runtime
+
+Los avisos NU1902/NU1903 que aparecían en el proyecto de pruebas quedaron cerrados sin suprimirlos ni desactivar NuGet Audit. Los paquetes afectados eran `System.Security.Cryptography.Pkcs` y `System.Security.Cryptography.Xml` 10.0.12, corregidos en 10.0.13:
+
+- `GHSA-846f-f764-76mx` / CVE-2026-84008 (alta, Pkcs).
+- `GHSA-2fmv-rv2c-59x7` / CVE-2026-70162 (moderada, Pkcs).
+- `GHSA-7hqp-7c5m-4vq6` / CVE-2026-96960, `GHSA-c399-9853-6jmj` / CVE-2026-96959 y `GHSA-r955-8q5j-3h83` / CVE-2026-96958 (altas, Xml).
+
+La API publicada no tenía paquetes vulnerables; el aviso era transitivo del proyecto de pruebas. Se fijó `System.Security.Cryptography.Xml` 10.0.13 en pruebas y NuGet resolvió Pkcs 10.0.13. La imagen final usa `aspnet:10.0.15`; verificar con `docker run --rm --entrypoint dotnet dj-requests-beta:local --list-runtimes` que muestra ASP.NET Core y .NET 10.0.15. Las DLL de `System.Security.Cryptography.Xml` y `System.Security.Cryptography.Pkcs` dentro de la imagen reportan FileVersion `10.0.1526.53008`. No cambiar solo un paquete y asumir que el runtime de la imagen se actualizó. El runtime local 10.0.12 no es el de la imagen; actualizarlo antes de ejecutar la API fuera de Docker en un entorno expuesto.
+
+Comandos de auditoría:
+
+```cmd
+dotnet list backend\src\DjRequests.Api\DjRequests.Api.csproj package --vulnerable --include-transitive
+dotnet list backend\tests\DjRequests.IntegrationTests\DjRequests.IntegrationTests.csproj package --vulnerable --include-transitive
+```
 
 ## Topología objetivo
 
@@ -12,7 +31,7 @@ El procesamiento de fotos usa `SkiaSharp` 4.159.0 (MIT) con `SkiaSharp.NativeAss
 |---|---|---|
 | API ASP.NET Core | Render Web Service con Docker | Una sola instancia, puerto 10000, HTTPS delante. |
 | PostgreSQL 17 | Supabase Postgres | Conexión directa o pooler de sesión; TLS validado. |
-| Fotos procesadas | Supabase Storage, bucket privado | Solo el backend usa `service_role`. |
+| Fotos procesadas | Supabase Storage, bucket privado | Solo el backend usa la clave secreta `sb_secret_...` (o `service_role` legacy). |
 | Web Angular de invitados | Cloudflare Pages | SPA con `_redirects`; API por configuración runtime. |
 | App Expo | Expo Go / build Android posterior | `EXPO_PUBLIC_API_URL` apunta a la API pública. |
 | Data Protection | Tabla `data_protection_keys` en PostgreSQL | Identidad de aplicación estable; certificado opcional. |
@@ -46,17 +65,20 @@ Configurar en Render (API) y Cloudflare Pages (web). Los valores entre `<>` son 
 | `DataProtection__CertificatePassword` | No | Contraseña del PFX; solo como secreto. |
 | `FileStorage__Provider` | Sí | `Supabase` |
 | `Supabase__Url` | Sí | `https://<ref>.supabase.co` |
-| `Supabase__ServiceRoleKey` | Sí | Secreto del backend; nunca en web/móvil. |
+| `Supabase__ServiceRoleKey` | Sí | Clave secreta `sb_secret_...` (o JWT legacy `service_role`); solo backend, nunca en web/móvil. |
 | `Supabase__StorageBucket` | Sí | `profile-photos` |
 | `Supabase__TimeoutSeconds` | No | `30` |
 | `ForwardedHeaders__Enabled` | Sí | `true` en Render. |
 | `ForwardedHeaders__ForwardLimit` | No | `1` |
-| `ForwardedHeaders__KnownProxies__0` | No | IP del proxy, si Render la expone de forma estable. |
+| `ForwardedHeaders__KnownProxies__0` | No | Solo si Render expone una IP estable que se pueda verificar; no inventar rangos. |
+| `ForwardedHeaders__KnownNetworks__0` | No | CIDR confiable si se verifica con Render; no inventar rangos. |
 | `Retention__Enabled` | No | `false` al inicio; activar tras validar el worker. |
 
 Cadena de conexión: usar conexión directa o **pooler de sesión**, no el pooler de transacciones sin revisar transacciones, bloqueos `FOR UPDATE`, estado de sesión y prepared statements. Con pooler de sesión, el usuario suele ser `postgres.<ref>` y el host `aws-0-<region>.pooler.supabase.com:5432`. Validar TLS; no usar `Trust Server Certificate=true` en producción.
 
 Para la beta se puede usar el rol propietario por simplicidad, pero el objetivo es un rol de aplicación sin superuser, sin `CREATE ROLE`/`CREATE DATABASE` y con permisos limitados al esquema de la aplicación. Si se usa el propietario en runtime, documentar la excepción y no reutilizar `service_role` para la conexión de EF.
+
+`Supabase__ServiceRoleKey` acepta la clave moderna `sb_secret_...` o el JWT legacy `service_role`. Las claves modernas no son JWT: el cliente HTTP de Storage las envía únicamente en la cabecera `apikey`, nunca en `Authorization: Bearer`, porque el gateway intentaría validarlas como JWT. El JWT legacy sí se envía en ambas cabeceras.
 
 ### Web en Cloudflare Pages
 
@@ -80,6 +102,10 @@ No incluir claves de Supabase ni secretos en variables `EXPO_PUBLIC_*`.
 
 ### 1. Supabase Postgres
 
+**Confirmado por el usuario, no verificado por el agente:** proyecto creado, conexión elegida, endurecimiento de `docs/sql/supabase-hardening.sql` aplicado, bucket privado `profile-photos` creado y migraciones aplicadas. No repetir migraciones ni el endurecimiento en esta preparación.
+
+Si se reconstruye el entorno desde cero:
+
 1. Crear el proyecto y conservar la contraseña de la base fuera del repositorio.
 2. Elegir conexión directa o pooler de sesión; comprobar IPv4 si la red local no soporta IPv6.
 3. Ejecutar el endurecimiento de `docs/sql/supabase-hardening.sql` como propietario, revisando antes los grants y políticas existentes.
@@ -96,11 +122,11 @@ La API no usa la Data API de Supabase: se conecta directamente a PostgreSQL. No 
 3. Añadir las variables de entorno de la tabla anterior.
 4. Health check HTTP: `/health/ready`. El puerto de la aplicación es `10000` (`Dockerfile` fija `ASPNETCORE_URLS=http://0.0.0.0:10000`).
 5. Construir la imagen Docker; el procesamiento con SkiaSharp no requiere licencia ni secretos de build.
-6. Ejecutar las migraciones como paso explícito antes del primer arranque; no se ejecutan solas.
-7. Crear el administrador con `--provision-admin` desde una consola/shell de Render. No guardar la contraseña en variables ni en el historial.
+6. Confirmar que las migraciones ya están aplicadas (ver [Migraciones](#migraciones)); no se ejecutan solas al arrancar.
+7. Provisionar el administrador de forma interactiva desde la computadora del usuario, no desde una shell de Render. Ver [Provisión de administrador](#provisión-de-administrador).
 8. Verificar `GET /health/live` y `GET /health/ready`.
 
-En el plan gratuito Render suspende la instancia por inactividad: SignalR se corta, el worker de retención se detiene y el primer acceso tarda. Para una beta con público real, usar una instancia siempre activa o aceptar esas limitaciones.
+En el plan gratuito Render suspende la instancia por inactividad: SignalR se corta, el worker de retención se detiene y el primer acceso tarda. El plan Free tampoco ofrece una shell/one-off fiable para ejecutar comandos operativos; por eso las migraciones y la provisión se hacen desde la computadora del usuario con conexión explícita a la base remota. Para una beta con público real, usar una instancia siempre activa o aceptar esas limitaciones.
 
 ### 3. Cloudflare Pages
 
@@ -142,14 +168,93 @@ dotnet ef database update --context DjRequestsDbContext --project src\DjRequests
 dotnet ef database update --context AdminDbContext --project src\DjRequests.Api --startup-project src\DjRequests.Api
 ```
 
-En Render, ejecutar el comando como one-off/shell con `ConnectionStrings__DefaultConnection` ya configurada. La migración `20261204225554_AddDataProtectionKeys` crea `data_protection_keys`; las migraciones históricas de admin y auditoría deben revisarse antes de aplicar. No aplicar migraciones destructivas sin backup y autorización.
+Las migraciones ya fueron aplicadas a la base de Supabase según confirmación del usuario. **No volver a aplicarlas en esta preparación.**
+
+Para una migración futura, ejecutarla desde la computadora del usuario con conexión explícita a la base remota. No pasar la cadena de conexión ni la contraseña como argumento de `dotnet` ni dejarlas en el historial de PowerShell. En la sesión actual, pedir la contraseña de forma oculta y construir la variable de entorno en memoria:
+
+```powershell
+$secure = Read-Host -AsSecureString "Contraseña de la base remota"
+$plain = [System.Net.NetworkCredential]::new("", $secure).Password
+$env:ConnectionStrings__DefaultConnection = "Host=<host>;Port=5432;Database=<db>;Username=<usuario>;Password=$plain;SSL Mode=Require"
+Remove-Variable secure, plain
+
+cd C:\Users\juand\dj-requests\backend
+dotnet tool restore --tool-manifest .config\dotnet-tools.json
+dotnet ef database update --context DjRequestsDbContext --project src\DjRequests.Api --startup-project src\DjRequests.Api
+dotnet ef database update --context AdminDbContext --project src\DjRequests.Api --startup-project src\DjRequests.Api
+
+Remove-Item Env:\ConnectionStrings__DefaultConnection
+```
+
+Sustituir solo los placeholders `<host>`, `<db>` y `<usuario>`. No imprimir la variable, no escribirla en el repositorio y no reutilizar la contraseña del administrador de la aplicación. La migración `20261204225554_AddDataProtectionKeys` crea `data_protection_keys`; las migraciones históricas de admin y auditoría deben revisarse antes de aplicar. No aplicar migraciones destructivas sin backup y autorización.
+
+## Provisión de administrador
+
+El plan gratuito de Render no ofrece una shell/one-off fiable. Provisionar el administrador desde la computadora del usuario con una conexión explícita a la base remota:
+
+```powershell
+$secure = Read-Host -AsSecureString "Contraseña de la base remota"
+$plain = [System.Net.NetworkCredential]::new("", $secure).Password
+$env:ConnectionStrings__DefaultConnection = "Host=<host>;Port=5432;Database=<db>;Username=<usuario>;Password=$plain;SSL Mode=Require"
+Remove-Variable secure, plain
+
+cd C:\Users\juand\dj-requests
+dotnet run --project backend\src\DjRequests.Api -- --provision-admin
+
+Remove-Item Env:\ConnectionStrings__DefaultConnection
+```
+
+El comando pide nombre, correo y contraseña del administrador de forma interactiva; la contraseña no se pasa como argumento ni se guarda en el historial. Sustituir solo los placeholders `<host>`, `<db>` y `<usuario>`. No ejecutar esta provisión en esta preparación: el usuario confirmó que el entorno de Supabase ya está preparado y no se debe duplicar la cuenta.
 
 ## Data Protection, proxy y almacenamiento
 
-- El key ring se persiste en `data_protection_keys` con `PersistKeysToDbContext<DjRequestsDbContext>()` y nombre de aplicación estable. Sin certificado, las claves quedan sin cifrar en esa tabla: proteger el acceso a la base y valorar `DataProtection__CertificateBase64`/`CertificatePassword`.
+- El key ring se persiste en `data_protection_keys` con `PersistKeysToDbContext<DjRequestsDbContext>()` y `DataProtection__ApplicationName=dj-requests` (no cambiar entre despliegues). Sin certificado, las claves quedan sin cifrar en esa tabla: proteger el acceso a la base y usar el certificado descrito abajo.
 - Borrar o recrear la tabla de claves invalida tokens y cookies existentes; no hacerlo en caliente.
-- `ForwardedHeaders` está habilitado en Production. Si `KnownProxies`/`KnownNetworks` quedan vacíos, la aplicación confía en las cabeceras del cliente directo: solo es aceptable si la API únicamente es accesible a través del proxy de Render. Configurar proxies estables cuando sea posible.
-- El rate limiting por IP usa la IP resuelta por el middleware de forwarded headers; no se lee `X-Forwarded-For` manualmente.
+- `ForwardedHeaders` está habilitado en Production. Si `KnownProxies`/`KnownNetworks` quedan vacíos, la aplicación acepta las cabeceras reenviadas de cualquier cliente directo. En Render la API solo es alcanzable a través de su proxy, pero Render/Cloudflare puede conservar o añadir valores de `X-Forwarded-For`; por eso no se considera validado el rate limiting público por IP hasta probarlo contra el servicio desplegado y confirmar la cadena real. No inventar rangos de proxies: si Render no publica rangos de entrada estables para configurar `KnownProxies`, dejar constancia de la limitación y no presentar la IP como identidad fuerte.
+- El rate limiting por IP usa la IP resuelta por el middleware de forwarded headers; no se lee `X-Forwarded-For` manualmente. Las pruebas cubren que un cliente directo no conocido no puede saltarse el límite con `X-Forwarded-For`, y que un proxy configurado como conocido sí resuelve la IP reenviada. Esa prueba no acredita la cadena real de Render.
+
+### Certificado de Data Protection (PowerShell)
+
+Ejecutar en la computadora del usuario, fuera del repositorio. Conservar el PFX y su contraseña en un gestor de secretos o almacenamiento cifrado; no commitearlos, no imprimirlos y no regenerarlos en cada arranque.
+
+```powershell
+$pfxPath = Join-Path $env:USERPROFILE "dj-requests-data-protection.pfx"
+
+$certificate = New-SelfSignedCertificate `
+  -Type Custom `
+  -Subject "CN=dj-requests-data-protection" `
+  -KeyAlgorithm RSA `
+  -KeyLength 2048 `
+  -HashAlgorithm SHA256 `
+  -KeyUsage KeyEncipherment `
+  -KeyExportPolicy Exportable `
+  -CertStoreLocation "Cert:\CurrentUser\My" `
+  -NotAfter (Get-Date).AddYears(5)
+
+$pfxPassword = Read-Host -AsSecureString "Contraseña del PFX"
+Export-PfxCertificate -Cert $certificate -FilePath $pfxPath -Password $pfxPassword
+
+$pfxBase64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($pfxPath))
+$pfxBase64 | Set-Clipboard
+Write-Host "Base64 copiado al portapapeles. Guárdalo como secreto; no lo pegues en el repositorio."
+```
+
+Configurar en Render, como secretos del servicio:
+
+```text
+DataProtection__ApplicationName=dj-requests
+DataProtection__CertificateBase64=<contenido Base64 del PFX>
+DataProtection__CertificatePassword=<contraseña del PFX>
+```
+
+Para una ejecución local, cargar los mismos valores solo en la sesión actual sin escribirlos en un archivo del repositorio:
+
+```powershell
+$env:DataProtection__CertificateBase64 = $pfxBase64
+$env:DataProtection__CertificatePassword = [System.Net.NetworkCredential]::new("", $pfxPassword).Password
+```
+
+Respaldo y conservación: guardar una copia del PFX y la contraseña en el gestor de secretos, con acceso restringido y copia de recuperación. Mantener el mismo certificado entre despliegues; las claves ya cifradas solo se pueden leer con él. Si se pierde o se rota sin conservar el anterior, las claves existentes dejan de descifrarse y se invalidan tokens y cookies, aunque el key ring siga en la base. No subir el PFX al repositorio, a artefactos de build ni a logs.
 - Las fotos se procesan en el backend y se suben ya procesadas a Supabase Storage. El bucket es privado; la API las sirve en `GET /api/profile-photos/{fileName}`. No devolver `ServiceRoleKey` ni URLs firmadas al cliente.
 - Un fallo al borrar en Storage se registra como warning; pueden quedar huérfanos. Revisar/reconciliar periódicamente.
 
@@ -160,6 +265,10 @@ Local, antes de publicar:
 ```cmd
 dotnet build backend\DjRequests.slnx --nologo --artifacts-path C:\Users\juand\AppData\Local\Temp\opencode\dj-beta-build
 dotnet test backend\tests\DjRequests.IntegrationTests\DjRequests.IntegrationTests.csproj --artifacts-path C:\Users\juand\AppData\Local\Temp\opencode\dj-beta-test
+dotnet list backend\src\DjRequests.Api\DjRequests.Api.csproj package --vulnerable --include-transitive
+dotnet list backend\tests\DjRequests.IntegrationTests\DjRequests.IntegrationTests.csproj package --vulnerable --include-transitive
+docker build -t dj-requests-beta:local .
+docker run --rm --entrypoint dotnet dj-requests-beta:local --list-runtimes
 ```
 
 ```cmd
@@ -211,8 +320,11 @@ El procesamiento valida JPEG/PNG reales, aplica la orientación EXIF, limita dim
 
 ## Pendientes externos
 
-- Crear cuentas/proyectos y desplegar; no ejecutado.
-- Aplicar migraciones a una base real; no ejecutado.
-- Verificar Supabase Storage, Data Protection con certificado, CORS, SignalR y retención en producción.
+- Desplegar la API en Render y la web en Cloudflare Pages; no ejecutado.
+- Verificar el proyecto de Supabase, el bucket privado, el endurecimiento y las migraciones; el usuario confirmó que están aplicados, pero el agente no los verificó.
+- Verificar Supabase Storage con una clave `sb_secret_...` real, Data Protection con certificado, CORS, SignalR y retención en producción.
 - Probar en Android/iPhone físicos y decidir el canal de distribución.
+- Confirmar en el servicio desplegado el tratamiento real de `X-Forwarded-For` antes de confiar en el rate limiting público por IP.
+- Actualizar el runtime local 10.0.12 si se ejecuta la API fuera de Docker en un entorno expuesto; la imagen final ya usa 10.0.15.
+- Los avisos NU1902/NU1903 están cerrados; no quedan paquetes vulnerables reportados por `dotnet list package --vulnerable --include-transitive`.
 - Actualizar `docs/ESTADO.md` y los README con los resultados reales de cada despliegue.

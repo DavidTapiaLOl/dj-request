@@ -1,4 +1,67 @@
-﻿# DJ Requests — Preparación de beta pública (2026-12-04)
+﻿# DJ Requests — Cierre de avisos NU1902/NU1903 (2026-12-05)
+
+## Alcance ejecutado
+Se identificaron y cerraron los avisos de vulnerabilidad de `System.Security.Cryptography.Pkcs` y `System.Security.Cryptography.Xml` sin suprimir NU1902/NU1903 ni desactivar NuGet Audit. No se desplegó, no se aplicaron migraciones, no se tocó Supabase real y no hubo commit ni push.
+
+## Avisos y dependencias
+- `GHSA-846f-f764-76mx` / CVE-2026-84008 (alta): `System.Security.Cryptography.Pkcs` 10.0.12; corregido en 10.0.13.
+- `GHSA-2fmv-rv2c-59x7` / CVE-2026-70162 (moderada): `System.Security.Cryptography.Pkcs` 10.0.12; corregido en 10.0.13.
+- `GHSA-7hqp-7c5m-4vq6` / CVE-2026-96960 (alta), `GHSA-c399-9853-6jmj` / CVE-2026-96959 (alta) y `GHSA-r955-8q5j-3h83` / CVE-2026-96958 (alta): `System.Security.Cryptography.Xml` 10.0.12; corregido en 10.0.13.
+- API publicada: `dotnet list package --vulnerable --include-transitive` no reportó paquetes vulnerables. El aviso aparecía solo en el proyecto de pruebas, por la cadena `Microsoft.AspNetCore.DataProtection.EntityFrameworkCore` → `Microsoft.AspNetCore.DataProtection` → `System.Security.Cryptography.Xml` → `System.Security.Cryptography.Pkcs`.
+- Pruebas: se añadió referencia directa a `System.Security.Cryptography.Xml` 10.0.13; NuGet resolvió `System.Security.Cryptography.Pkcs` 10.0.13 de forma transitiva. El `deps.json` de pruebas confirma ambas versiones 10.0.13.
+
+## Runtime Docker
+- La imagen final usa `mcr.microsoft.com/dotnet/aspnet:10.0.15`; `docker run --rm --entrypoint dotnet dj-requests-beta:local --list-runtimes` confirmó `Microsoft.AspNetCore.App 10.0.15` y `Microsoft.NETCore.App 10.0.15`. Las DLL de Xml/Pkcs dentro de la imagen reportan FileVersion `10.0.1526.53008`; 10.0.15 es posterior a la versión corregida 10.0.13.
+- El runtime local del desarrollador sigue en 10.0.12. No afecta a la imagen final; las pruebas cargan los paquetes 10.0.13. Actualizar el runtime local antes de ejecutar la API fuera de Docker en un entorno expuesto.
+
+## Verificación ejecutada
+| Comprobación | Resultado real |
+|---|---|
+| Auditoría NuGet API | Sin paquetes vulnerables, incluidas transitivas. |
+| Auditoría NuGet pruebas | Sin paquetes vulnerables, incluidas transitivas. |
+| Build backend | Correcto; 0 errores y 0 avisos NU1902/NU1903. Persiste CS0618 preexistente de Testcontainers. |
+| Pruebas afectadas | 23/23 correctas (CORS, Supabase Storage, Data Protection, ForwardedHeaders y rate limiting). |
+| Suite backend completa | 488/488 correctas, 3 m 32 s, PostgreSQL 17/Testcontainers. |
+| Publish Release | `dotnet publish -c Release` correcto. |
+| Docker | `docker build -t dj-requests-beta:local .` correcto; runtime final 10.0.15. |
+| Git | Sin commit ni push. |
+
+## Límites y pendientes
+- No se desplegó ni se validó contra Render, Cloudflare o Supabase real.
+- El runtime local 10.0.12 debe actualizarse si se usa la API fuera de la imagen Docker en un entorno expuesto.
+- No se corrigió CS0618 de Testcontainers; no es un aviso de vulnerabilidad.
+
+---
+
+# DJ Requests — Correcciones de preparación beta (2026-12-05)
+
+## Alcance ejecutado
+Se corrigieron los bloqueos detectados antes del primer despliegue: CORS para `X-Guest-Token`, autenticación de Supabase Storage con claves `sb_secret_...`, conservación de Data Protection con certificado, confianza de `ForwardedHeaders` detrás de proxy y documentación de Render Free sin shell/one-off. No se desplegó, no se aplicaron migraciones, no se provisionó administrador, no se usaron credenciales reales y no hubo commit ni push.
+
+## Implementación
+- CORS: `X-Guest-Token` añadido a la política `ExplicitClients`; sin `AllowAnyHeader`/`AllowAnyOrigin`.
+- Supabase Storage: `apikey` siempre; `Authorization: Bearer` solo para JWT legacy `service_role`, nunca para `sb_secret_...`.
+- Data Protection: prueba de persistencia con certificado; el XML persistido conserva el sobre `<key>` pero el secreto queda cifrado (`encryptedSecret`). Documentado que el PFX y su contraseña deben conservarse entre despliegues.
+- Proxy: prueba de rate limiting con proxy conocido/no conocido; se documenta que los rangos de Render no se inventan y que el rate limiting público por IP no está validado hasta probar la cadena real.
+- Documentación: `docs/DEPLOY_BETA.md`, `docs/ARQUITECTURA.md` y `docs/BASE_DE_DATOS.md` actualizados. Confirmación del usuario: Supabase, bucket privado, endurecimiento y migraciones ya aplicados; el agente no los aplicó ni verificó el historial remoto.
+
+## Verificación ejecutada
+| Comprobación | Resultado real |
+|---|---|
+| Pruebas afectadas | 15/15 correctas: CORS, Supabase Storage, Data Protection con certificado y ForwardedHeaders/rate limiting. |
+| Suite backend completa | 488/488 correctas, 3 m 33 s, PostgreSQL 17/Testcontainers. |
+| Publish Release | `dotnet publish -c Release` correcto. |
+| Avisos | En esa tarea quedaron NU1902/NU1903 por `System.Security.Cryptography.Pkcs`/`Xml` 10.0.12, cerrados en la sección superior el 2026-12-05. Persiste CS0618 preexistente de Testcontainers. |
+| Git | Sin commit ni push. |
+
+## Límites y pendientes
+- No se probó contra Supabase real, Render ni Cloudflare; no se validó la cadena de proxies de Render ni CORS/WebSocket públicos.
+- No se aplicaron migraciones ni se provisionó administrador en esta tarea; la confirmación de migraciones es del usuario. La sección de 2026-12-04 conserva el estado de esa ejecución.
+- Los avisos NU1902/NU1903 detectados entonces se cerraron en la sección superior del 2026-12-05; no quedan paquetes vulnerables reportados.
+
+---
+
+# DJ Requests — Preparación de beta pública (2026-12-04)
 
 ## Alcance ejecutado
 Se preparó localmente el despliegue de la API en Render con Docker, PostgreSQL/Storage en Supabase, la web Angular en Cloudflare Pages y la configuración móvil para una API pública. No se desplegó, no se aplicaron migraciones a bases reales, no se crearon cuentas externas y no hubo commit ni push.
@@ -80,7 +143,7 @@ Se reemplazó la propuesta de polling por SignalR para alta, estado y destacado 
 |---|---|
 | SDK/herramientas | .NET SDK 10.0.401, runtime ASP.NET Core 10.0.12, Node 22.22.0 y npm 10.9.4. |
 | Build backend | Correcto, 0 errores. Avisos existentes del constructor Testcontainers obsoleto. |
-| Vulnerabilidades NuGet | `dotnet list ... --vulnerable --include-transitive`: sin paquetes vulnerables tras fijar el cliente de tests SignalR 10.0.13. |
+| Vulnerabilidades NuGet | En esa tarea no se detectaron; posteriormente aparecieron NU1902/NU1903 en el proyecto de pruebas, cerrados el 2026-12-05 (ver sección superior). |
 | Pruebas móviles | `npm run test:requests`: 11/11 correctas; incluye agrupación/dedupe, estadísticas selectivas, invalidación durante carga, reintento inicial y rechazo definitivo. |
 | TypeScript/lint | `npm run typecheck` y `npm run lint`: correctos, sin errores ni avisos. |
 | Integración SignalR | Tres pruebas con transporte Long Polling real fueron añadidas y compilan: propietario/aislamiento/alta post-commit, rechazo anónimo/sala purgada y query token limitada. No se ejecutaron porque Docker no estaba activo (`DockerUnavailableException`). |
@@ -91,7 +154,7 @@ Se reemplazó la propuesta de polling por SignalR para alta, estado y destacado 
 - Ejecutar suite backend completa y las pruebas SignalR con Docker/PostgreSQL 17 disponible.
 - Verificar manualmente navegador invitado→DJ, reconexión y aislamiento de dos salas contra API real.
 - Probar Android/iPhone físicos; no se acreditó compatibilidad nativa mediante una prueba web.
-- Actualizar el runtime ASP.NET Core instalado de 10.0.12 a 10.0.13 o posterior corregido antes de desplegar; no se cambió `global.json` ni el SDK en esta tarea.
+- Runtime local 10.0.12: la imagen final se actualizó a 10.0.15 y los avisos NuGet se cerraron el 2026-12-05; actualizar el runtime local solo si se ejecuta la API fuera de Docker en un entorno expuesto.
 
 ---
 

@@ -132,7 +132,16 @@ public sealed class SupabaseFileStorage : IFileStorage
     private void AddAuthenticationHeaders(HttpRequestMessage request)
     {
         request.Headers.TryAddWithoutValidation("apikey", _options.ServiceRoleKey);
-        request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", _options.ServiceRoleKey);
+
+        if (IsLegacyJwtKey(_options.ServiceRoleKey))
+        {
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", _options.ServiceRoleKey);
+        }
+    }
+
+    private static bool IsLegacyJwtKey(string key)
+    {
+        return !key.StartsWith("sb_", StringComparison.Ordinal);
     }
 }
