@@ -3,7 +3,7 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://API_DOMAIN_PLACEHOLDER; connect-src 'self' https://API_DOMAIN_PLACEHOLDER; font-src 'self'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://dj-requests-api.onrender.com; connect-src 'self' https://dj-requests-api.onrender.com; font-src 'self'; form-action 'self'
   Cross-Origin-Opener-Policy: same-origin
 
 /runtime-config.js

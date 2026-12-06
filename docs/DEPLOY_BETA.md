@@ -4,7 +4,7 @@
 
 Preparación local completada en código y configuración. **El usuario confirmó** que creó el proyecto de Supabase, el bucket privado `profile-photos`, aplicó el endurecimiento de `docs/sql/supabase-hardening.sql` y las migraciones en la base real. Esa confirmación es del usuario; **este agente no verificó** el proyecto, el bucket, los grants ni el historial de migraciones.
 
-**Render y Cloudflare Pages todavía no están desplegados.** Tampoco se verificaron HTTPS público, CORS/WebSocket real, Storage real ni un Android/iPhone físico. En esta tarea no se aplicaron migraciones ni se ejecutó la provisión de administrador. Los avisos NU1902/NU1903 de dependencias quedaron cerrados; ver [Avisos de dependencias y runtime](#avisos-de-dependencias-y-runtime).
+**API desplegada en Render (confirmado por el usuario):** `https://dj-requests-api.onrender.com`. Cloudflare Pages todavía no está desplegado. Tampoco se verificaron por el agente HTTPS público, CORS/WebSocket real, Storage real ni un Android/iPhone físico. En esta tarea no se aplicaron migraciones ni se ejecutó la provisión de administrador. Los avisos NU1902/NU1903 de dependencias quedaron cerrados; ver [Avisos de dependencias y runtime](#avisos-de-dependencias-y-runtime).
 
 El procesamiento de fotos usa `SkiaSharp` 4.159.0 (MIT) con `SkiaSharp.NativeAssets.Linux.NoDependencies`; `dotnet publish -c Release` y la imagen Docker no requieren licencia comercial ni secretos de build.
 
@@ -84,7 +84,7 @@ Para la beta se puede usar el rol propietario por simplicidad, pero el objetivo 
 
 | Variable | Valor |
 |---|---|
-| `DJ_REQUESTS_API_BASE` | URL HTTPS de la API, por ejemplo `https://api.example.com` |
+| `DJ_REQUESTS_API_BASE` | `https://dj-requests-api.onrender.com` |
 
 El `postbuild` escribe `runtime-config.js` en `dist/dj-requests-web/browser`. El archivo `web/public/runtime-config.js` solo contiene el valor de desarrollo `/api`.
 
@@ -130,10 +130,10 @@ En el plan gratuito Render suspende la instancia por inactividad: SignalR se cor
 
 ### 3. Cloudflare Pages
 
-1. Crear el proyecto conectado al repositorio.
+1. Crear el proyecto conectado al repositorio, rama `feat/admin-desktop`.
 2. Directorio raíz: `web`. Comando de build: `npm ci && npm run build`. Directorio de salida: `dist/dj-requests-web/browser`.
-3. Definir `DJ_REQUESTS_API_BASE` con la URL HTTPS de la API.
-4. Sustituir en `web/public/_headers` el placeholder `https://API_DOMAIN_PLACEHOLDER` por el dominio real de la API. Revisar que `connect-src` e `img-src` incluyan ese dominio; `script-src` debe seguir sin `unsafe-inline` salvo que se justifique.
+3. Definir `DJ_REQUESTS_API_BASE=https://dj-requests-api.onrender.com`.
+4. En `web/public/_headers`, el placeholder `https://API_DOMAIN_PLACEHOLDER` ya fue sustituido por `https://dj-requests-api.onrender.com` en `connect-src` e `img-src`; `script-src` sigue sin `unsafe-inline`.
 5. Confirmar que `_redirects` (`/* /index.html 200`) se publica y que las rutas `/join/:code` y `/room/:roomId` funcionan al recargar.
 6. Configurar el dominio HTTPS y probar el flujo de invitado completo.
 
@@ -320,7 +320,7 @@ El procesamiento valida JPEG/PNG reales, aplica la orientación EXIF, limita dim
 
 ## Pendientes externos
 
-- Desplegar la API en Render y la web en Cloudflare Pages; no ejecutado.
+- API desplegada en Render en `https://dj-requests-api.onrender.com` (confirmado por el usuario; no verificado por el agente). Falta desplegar la web en Cloudflare Pages.
 - Verificar el proyecto de Supabase, el bucket privado, el endurecimiento y las migraciones; el usuario confirmó que están aplicados, pero el agente no los verificó.
 - Verificar Supabase Storage con una clave `sb_secret_...` real, Data Protection con certificado, CORS, SignalR y retención en producción.
 - Probar en Android/iPhone físicos y decidir el canal de distribución.

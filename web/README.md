@@ -47,8 +47,8 @@ npm test -- --watch=false
 ## Produccion (Cloudflare Pages)
 
 - Directorio raiz: `web`. Build: `npm ci && npm run build`. Salida: `dist/dj-requests-web/browser`.
-- Variable `DJ_REQUESTS_API_BASE` con la URL HTTPS de la API. El `postbuild` escribe `runtime-config.js`; no se incrusta la URL en el bundle.
-- `public/_redirects` mantiene las rutas de la SPA. `public/_headers` aplica CSP y cabeceras de seguridad; sustituir `https://API_DOMAIN_PLACEHOLDER` por el dominio real de la API antes de publicar.
+- Variable `DJ_REQUESTS_API_BASE=https://dj-requests-api.onrender.com`. El `postbuild` escribe `runtime-config.js`; no se incrusta la URL en el bundle.
+- `public/_redirects` mantiene las rutas de la SPA. `public/_headers` aplica CSP y cabeceras de seguridad; el placeholder se sustituyo por `https://dj-requests-api.onrender.com` en `connect-src` e `img-src`.
 - La API debe permitir el origen exacto de Pages en `Frontend:BaseUrl`/`Cors:AdditionalOrigins`; no usar comodines.
 - Guia completa: `../docs/DEPLOY_BETA.md`.
 
@@ -85,4 +85,4 @@ La identidad visual usa la marca de `../docs/brand/dj-requests-mark.svg` y las r
 
 - El enlace/QR usa `http://localhost:4200/join/CODIGO`; `localhost` no es accesible desde otro teléfono. La configuración LAN queda pendiente y no se desactivaron los validadores de seguridad.
 - No hay WebSockets ni polling: la lista y el mensaje del DJ se actualizan con "Actualizar" y "Cargar más". El mensaje se muestra solo si tiene contenido y conserva sus saltos de línea.
-- No hay despliegue de producción configurado para esta aplicación.
+- La web aún no está desplegada; la configuración para Cloudflare Pages está preparada. La API pública es `https://dj-requests-api.onrender.com`.
