@@ -8,19 +8,34 @@ declare global {
   }
 }
 
-function normalizeApiBase(raw: string | undefined): string {
+const API_PATH = '/api';
+
+export function normalizeApiBase(raw: string | undefined): string {
   const value = raw?.trim();
   if (!value) {
-    return '/api';
+    return API_PATH;
   }
 
-  return value.replace(/\/+$/, '') || '/api';
+  const withoutTrailingSlash = value.replace(/\/+$/, '');
+  if (!withoutTrailingSlash) {
+    return API_PATH;
+  }
+
+  const withSingleApiPath = withoutTrailingSlash.replace(/(?:\/api)+$/i, API_PATH);
+  return /\/api$/i.test(withSingleApiPath)
+    ? withSingleApiPath
+    : `${withSingleApiPath}${API_PATH}`;
 }
 
 export const API_BASE =
   typeof window !== 'undefined'
     ? normalizeApiBase(window.__DJ_REQUESTS_CONFIG__?.apiBaseUrl)
-    : '/api';
+    : API_PATH;
+
+export function buildApiUrl(path: string, base: string = API_BASE): string {
+  const suffix = path.startsWith('/') ? path : `/${path}`;
+  return `${normalizeApiBase(base)}${suffix}`;
+}
 
 export function resolveMediaUrl(
   url: string | null | undefined,

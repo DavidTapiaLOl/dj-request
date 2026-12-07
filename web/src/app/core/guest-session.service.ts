@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, finalize, map, of, shareReplay, tap } from 'rxjs';
-import { API_BASE } from './api-config';
+import { buildApiUrl } from './api-config';
 import { GuestSession, GuestSessionResponse } from './models';
 
 const STORAGE_PREFIX = 'djr.guest-session.';
@@ -23,7 +23,7 @@ export class GuestSessionService {
     if (inFlight) return inFlight;
 
     const request$ = this.http
-      .post<GuestSessionResponse>(`${API_BASE}/guest-sessions`, { code: normalized })
+      .post<GuestSessionResponse>(buildApiUrl('/guest-sessions'), { code: normalized })
       .pipe(
         map((response) => ({
           guestToken: response.guestToken,

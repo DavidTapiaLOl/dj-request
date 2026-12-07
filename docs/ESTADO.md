@@ -1,4 +1,26 @@
-﻿# DJ Requests — Cierre de avisos NU1902/NU1903 (2026-12-05)
+﻿# DJ Requests - Correcciones del despliegue web (2026-12-06)
+
+## Alcance ejecutado
+Se corrigió únicamente la web Angular para el siguiente despliegue en Cloudflare Pages. La base de API se normaliza con `/api` exactamente una vez, el build desactiva solo el inlining de CSS crítico incompatible con la CSP, y las rutas SPA son explícitas para que un asset ausente no reciba `index.html`. No hubo cambios en backend, móvil, escritorio, base de datos, dependencias ni diseño; tampoco commit, push o despliegue.
+
+## Causas comprobadas
+- API: el cliente concatena rutas como `/guest-sessions` a `apiBaseUrl`; un valor limitado al origen producía `https://dj-requests-api.onrender.com/guest-sessions`. La configuración canónica es `DJ_REQUESTS_API_BASE=https://dj-requests-api.onrender.com/api`. El build y el cliente normalizan origen, barras finales y repeticiones de `/api`.
+- CSP/estilos: el HTML público contenía `<link rel="stylesheet" ... media="print" onload="this.media='all'">`. `script-src 'self'` bloqueaba ese `onload`, por lo que la hoja quedaba con `media=print`. `optimization.styles.inlineCritical=false` elimina el manejador inline y conserva minificación, optimización de scripts y fuentes.
+- MIME: el HTML público tenía `<base href="/">` correcto y todos los JS/CSS de su grafo actual respondían 200 con MIME correcto. Sin embargo, `/* /index.html 200` hacía que un asset ausente, por ejemplo `/does-not-exist.js`, respondiera 200 `text/html`; esto reproduce el mecanismo del error cuando un HTML o una pestaña anterior solicita un hash ya retirado. La URL exacta observada originalmente no se puede recuperar del despliegue actual porque ninguno de sus módulos referenciados falta. Se añadió `404.html` de raíz y se limitaron los rewrites a `/join`, `/join/*` y `/room/*`.
+
+## Verificación local
+- `npm test -- --watch=false`: 8 archivos, 65/65 pruebas correctas.
+- Build con `$env:DJ_REQUESTS_API_BASE='https://dj-requests-api.onrender.com/api'; npm run build`: correcto; `runtime-config.js` contiene la URL terminada en `/api`.
+- El `index.html` generado enlaza la hoja CSS directamente, sin `media="print"`, `onload`, `unsafe-inline` ni `unsafe-eval` en `script-src`.
+- Servidor local con CSP y rutas equivalentes a producción: acceso directo correcto a `/join/:code`, `/room/:roomId` y `/room/:roomId/dj`; todos los JS/CSS respondieron 200 con MIME correcto y un chunk inexistente respondió 404.
+- Edge headless: Angular arrancó sin errores de consola ni cargas fallidas; fondo `rgb(11, 13, 18)`, input `rgb(32, 38, 52)` con radio `12px`, botón violeta `rgb(139, 92, 246)` y altura mínima `48px`. La petición automática de `/join/X6CCXUTSJ8` fue bloqueada antes de salir y confirmó la URL final `https://dj-requests-api.onrender.com/api/guest-sessions`; no se creó una sesión ni datos en producción.
+
+## Pendiente externo
+Publicar estas correcciones y volver a inspeccionar `https://dj-requests-web.pages.dev`. Las pruebas locales no validan el despliegue real, CORS ni la integración pública con Render.
+
+---
+
+# DJ Requests - Cierre de avisos NU1902/NU1903 (2026-12-05)
 
 ## Alcance ejecutado
 Se identificaron y cerraron los avisos de vulnerabilidad de `System.Security.Cryptography.Pkcs` y `System.Security.Cryptography.Xml` sin suprimir NU1902/NU1903 ni desactivar NuGet Audit. No se desplegó, no se aplicaron migraciones, no se tocó Supabase real y no hubo commit ni push.
