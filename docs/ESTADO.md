@@ -1,22 +1,43 @@
-﻿# DJ Requests - Correcciones del despliegue web (2026-12-06)
+﻿# DJ Requests - Fallback SPA en Cloudflare Pages (2026-12-07)
+
+## Causa comprobada
+- Wrangler 4.171.0 sobre `dist/dj-requests-web/browser` reprodujo el fallo: `Parsed 1 valid redirect rule` y luego `Found 2 invalid redirect rules` con `Infinite loop detected in this rule` para `/join/* /index.html 200` y `/room/* /index.html 200`. Pages normaliza `/index.html` a `/`, vuelve a evaluar la regla y la descarta.
+- El `404.html` de raíz desactiva el fallback SPA nativo de Pages; por eso `/join/VP3RAA7ZB6`, `/room/<id>` y `/room/<id>/dj` devolvían 404 tanto en Wrangler local como en `https://dj-requests-web.pages.dev`. Su `<meta http-equiv="refresh" content="0; url=/">` además perdía el código de invitación.
+
+## Corrección aplicada
+- Eliminados `web/public/404.html` y `web/public/_redirects`. Sin `404.html` raíz, Pages aplica su fallback SPA nativo; sin reglas inválidas no hay rewrites ignorados.
+- Se conservan `_headers` (CSP), `runtime-config.js` con `/api` una sola vez y `optimization.styles.inlineCritical=false`.
+
+## Verificación local
+- `npm test -- --watch=false`: 8 archivos, 65/65 correctas.
+- Build con `$env:DJ_REQUESTS_API_BASE='https://dj-requests-api.onrender.com/api'; npm run build`: correcto; `runtime-config.js` contiene la URL terminada en `/api`.
+- Wrangler 4.171.0: `/`, `/join`, `/join/VP3RAA7ZB6`, `/room/<id>` y `/room/<id>/dj` devuelven 200 con el mismo `index.html`; los JS/CSS reales devuelven su MIME correcto.
+- Limitación confirmada: `/does-not-exist.js` devuelve 200 `text/html` por el fallback SPA. La alternativa de Pages (`404.html` en subdirectorio) exigiría mover los assets, fuera de este alcance.
+
+## Pendiente externo
+- Publicar y verificar las URLs reales en Cloudflare Pages. Las pruebas con Wrangler local no validan el despliegue público, CORS ni la caché del CDN.
+
+---
+
+# DJ Requests - Correcciones del despliegue web (2026-12-06)
 
 ## Alcance ejecutado
-Se corrigió únicamente la web Angular para el siguiente despliegue en Cloudflare Pages. La base de API se normaliza con `/api` exactamente una vez, el build desactiva solo el inlining de CSS crítico incompatible con la CSP, y las rutas SPA son explícitas para que un asset ausente no reciba `index.html`. No hubo cambios en backend, móvil, escritorio, base de datos, dependencias ni diseño; tampoco commit, push o despliegue.
+Se corrigió únicamente la web Angular para el siguiente despliegue en Cloudflare Pages. La base de API se normaliza con `/api` exactamente una vez, el build desactiva solo el inlining de CSS crítico incompatible con la CSP, y se intentó que un asset ausente no recibiera `index.html`; ese último enfoque se sustituyó el 2026-12-07 por el fallback SPA nativo (ver arriba). No hubo cambios en backend, móvil, escritorio, base de datos, dependencias ni diseño; tampoco commit, push o despliegue.
 
 ## Causas comprobadas
 - API: el cliente concatena rutas como `/guest-sessions` a `apiBaseUrl`; un valor limitado al origen producía `https://dj-requests-api.onrender.com/guest-sessions`. La configuración canónica es `DJ_REQUESTS_API_BASE=https://dj-requests-api.onrender.com/api`. El build y el cliente normalizan origen, barras finales y repeticiones de `/api`.
 - CSP/estilos: el HTML público contenía `<link rel="stylesheet" ... media="print" onload="this.media='all'">`. `script-src 'self'` bloqueaba ese `onload`, por lo que la hoja quedaba con `media=print`. `optimization.styles.inlineCritical=false` elimina el manejador inline y conserva minificación, optimización de scripts y fuentes.
-- MIME: el HTML público tenía `<base href="/">` correcto y todos los JS/CSS de su grafo actual respondían 200 con MIME correcto. Sin embargo, `/* /index.html 200` hacía que un asset ausente, por ejemplo `/does-not-exist.js`, respondiera 200 `text/html`; esto reproduce el mecanismo del error cuando un HTML o una pestaña anterior solicita un hash ya retirado. La URL exacta observada originalmente no se puede recuperar del despliegue actual porque ninguno de sus módulos referenciados falta. Se añadió `404.html` de raíz y se limitaron los rewrites a `/join`, `/join/*` y `/room/*`.
+- MIME: el HTML público tenía `<base href="/">` correcto y todos los JS/CSS de su grafo actual respondían 200 con MIME correcto. Sin embargo, `/* /index.html 200` hacía que un asset ausente, por ejemplo `/does-not-exist.js`, respondiera 200 `text/html`; esto reproduce el mecanismo del error cuando un HTML o una pestaña anterior solicita un hash ya retirado. La URL exacta observada originalmente no se puede recuperar del despliegue actual porque ninguno de sus módulos referenciados falta. El 2026-12-06 se añadieron `404.html` de raíz y reglas explícitas; Wrangler 4.171.0 demostró el 2026-12-07 que estas reglas se descartan por bucle y que el `404.html` desactiva el fallback, por lo que ambos se retiraron.
 
 ## Verificación local
 - `npm test -- --watch=false`: 8 archivos, 65/65 pruebas correctas.
 - Build con `$env:DJ_REQUESTS_API_BASE='https://dj-requests-api.onrender.com/api'; npm run build`: correcto; `runtime-config.js` contiene la URL terminada en `/api`.
 - El `index.html` generado enlaza la hoja CSS directamente, sin `media="print"`, `onload`, `unsafe-inline` ni `unsafe-eval` en `script-src`.
-- Servidor local con CSP y rutas equivalentes a producción: acceso directo correcto a `/join/:code`, `/room/:roomId` y `/room/:roomId/dj`; todos los JS/CSS respondieron 200 con MIME correcto y un chunk inexistente respondió 404.
+- Servidor local genérico con CSP y rutas equivalentes: acceso directo correcto a `/join/:code`, `/room/:roomId` y `/room/:roomId/dj`; todos los JS/CSS respondieron 200 con MIME correcto y un chunk inexistente respondió 404. Ese servidor no reproducía la semántica de Pages; Wrangler 4.171.0 sí reprodujo el 404 y la corrección se validó el 2026-12-07.
 - Edge headless: Angular arrancó sin errores de consola ni cargas fallidas; fondo `rgb(11, 13, 18)`, input `rgb(32, 38, 52)` con radio `12px`, botón violeta `rgb(139, 92, 246)` y altura mínima `48px`. La petición automática de `/join/X6CCXUTSJ8` fue bloqueada antes de salir y confirmó la URL final `https://dj-requests-api.onrender.com/api/guest-sessions`; no se creó una sesión ni datos en producción.
 
 ## Pendiente externo
-Publicar estas correcciones y volver a inspeccionar `https://dj-requests-web.pages.dev`. Las pruebas locales no validan el despliegue real, CORS ni la integración pública con Render.
+Publicar la corrección del 2026-12-07 y volver a inspeccionar `https://dj-requests-web.pages.dev`. Las pruebas locales no validan el despliegue real, CORS ni la integración pública con Render.
 
 ---
 
@@ -93,7 +114,7 @@ Se preparó localmente el despliegue de la API en Render con Docker, PostgreSQL/
 - Proxy: `ForwardedHeaders` configurable, desactivado en Development/tests y habilitado en `appsettings.Production.json`, procesado antes de routing. Sin proxies/redes explícitas confía en el proxy directo; solo seguro detrás de Render.
 - Storage: `IFileStorage` con `OpenReadAsync`/`GetPublicUrl`, proveedor local y `SupabaseFileStorage` con bucket privado, `service_role` solo en backend, validación de nombres y descarga por `Results.Stream`.
 - Migraciones: comando explícito `--migrate` para ambos contextos; no se ejecutó.
-- Web: `runtime-config.js`, `_redirects`, `_headers` con CSP placeholder, `resolveMediaUrl`, `postbuild` y pruebas de configuración.
+- Web: `runtime-config.js`, `_headers` con CSP placeholder, `resolveMediaUrl`, `postbuild` y pruebas de configuración.
 - Móvil: `EXPO_PUBLIC_API_URL` documentado con placeholder público; eliminado `extra.apiUrl` no usado.
 - Docker: `Dockerfile` multi-stage (SDK 10.0.401, runtime 10.0.15, puerto 10000, usuario no root) y `.dockerignore`.
 - Documentación: `docs/DEPLOY_BETA.md`, `docs/sql/supabase-hardening.sql`, `docs/ARQUITECTURA.md`, `docs/BASE_DE_DATOS.md`, `backend/README.md`, `web/README.md` y `mobile/README.md`; los resultados externos siguen pendientes.

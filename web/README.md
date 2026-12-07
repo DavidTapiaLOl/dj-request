@@ -48,7 +48,7 @@ npm test -- --watch=false
 
 - Directorio raiz: `web`. Build: `npm ci && npm run build`. Salida: `dist/dj-requests-web/browser`.
 - Variable `DJ_REQUESTS_API_BASE=https://dj-requests-api.onrender.com/api`. El `postbuild` escribe `runtime-config.js`; no se incrusta la URL en el bundle. La base debe incluir `/api`; el cliente y el script la normalizan para que aparezca exactamente una vez.
-- `public/_redirects` publica rutas SPA explícitas (`/join`, `/join/*`, `/room/*`). `public/404.html` evita que un asset ausente reciba `index.html` con `text/html`. `public/_headers` aplica CSP y cabeceras de seguridad; el placeholder se sustituyó por `https://dj-requests-api.onrender.com` en `connect-src` e `img-src`.
+- No se publican `_redirects` ni un `404.html` de raíz: Cloudflare Pages aplica su fallback SPA nativo y sirve `index.html` en `/join`, `/join/:code`, `/room/:roomId` y `/room/:roomId/dj`, también al recargar. Un `_redirects` que reescriba a `/index.html` entra en bucle con la normalización de `.html` de Pages y se descarta. Limitación aceptada: un asset inexistente también recibe `index.html` con `text/html`; devolver 404 solo para assets raíz exigiría moverlos a un subdirectorio. `public/_headers` aplica CSP y cabeceras de seguridad; el placeholder se sustituyó por `https://dj-requests-api.onrender.com` en `connect-src` e `img-src`.
 - La API debe permitir el origen exacto de Pages en `Frontend:BaseUrl`/`Cors:AdditionalOrigins`; no usar comodines.
 - Guia completa: `../docs/DEPLOY_BETA.md`.
 

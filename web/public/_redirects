@@ -1,4 +1,0 @@
-# Rutas SPA explícitas: no usar /* para que los assets ausentes devuelvan 404.
-/join /index.html 200
-/join/* /index.html 200
-/room/* /index.html 200

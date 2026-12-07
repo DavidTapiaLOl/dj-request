@@ -32,7 +32,7 @@ dotnet list backend\tests\DjRequests.IntegrationTests\DjRequests.IntegrationTest
 | API ASP.NET Core | Render Web Service con Docker | Una sola instancia, puerto 10000, HTTPS delante. |
 | PostgreSQL 17 | Supabase Postgres | Conexión directa o pooler de sesión; TLS validado. |
 | Fotos procesadas | Supabase Storage, bucket privado | Solo el backend usa la clave secreta `sb_secret_...` (o `service_role` legacy). |
-| Web Angular de invitados | Cloudflare Pages | SPA con `_redirects`; API por configuración runtime. |
+| Web Angular de invitados | Cloudflare Pages | SPA con fallback nativo de Pages; API por configuración runtime. |
 | App Expo | Expo Go / build Android posterior | `EXPO_PUBLIC_API_URL` apunta a la API pública. |
 | Data Protection | Tabla `data_protection_keys` en PostgreSQL | Identidad de aplicación estable; certificado opcional. |
 
@@ -134,7 +134,7 @@ En el plan gratuito Render suspende la instancia por inactividad: SignalR se cor
 2. Directorio raíz: `web`. Comando de build: `npm ci && npm run build`. Directorio de salida: `dist/dj-requests-web/browser`.
 3. Definir `DJ_REQUESTS_API_BASE=https://dj-requests-api.onrender.com/api`.
 4. En `web/public/_headers`, el placeholder `https://API_DOMAIN_PLACEHOLDER` ya fue sustituido por `https://dj-requests-api.onrender.com` en `connect-src` e `img-src`; `script-src` sigue sin `unsafe-inline`.
-5. Confirmar que `_redirects` publica las rutas SPA explícitas (`/join`, `/join/*`, `/room/*`) y que el `404.html` de raíz evita que un asset ausente reciba `index.html` con `Content-Type: text/html`. Las rutas `/join/:code`, `/room/:roomId` y `/room/:roomId/dj` funcionan al recargar.
+5. No publicar `_redirects` ni un `404.html` de raíz: Pages usa su fallback SPA nativo y sirve `index.html` en las rutas directas y al recargar. Un rewrite a `/index.html` entra en bucle con la normalización de `.html` de Pages y se descarta; un `404.html` raíz desactiva el fallback. Limitación aceptada: un asset inexistente también recibe `index.html` con `Content-Type: text/html`. Verificar `/join/:code`, `/room/:roomId` y `/room/:roomId/dj`.
 6. Configurar el dominio HTTPS y probar el flujo de invitado completo.
 
 `runtime-config.js` e `index.html` se sirven con `Cache-Control: no-cache`; no cachear el archivo de configuración entre despliegues.
