@@ -54,6 +54,19 @@ export class NetworkError extends Error {
   }
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
+}
+
+// Expo SDK 58 usa expo/fetch en Android/iOS; sus fallos de transporte llegan
+// como Error("fetch failed: …"), no como TypeError ni DOMException.
+function isFetchTransportError(err: unknown): boolean {
+  return err instanceof Error && err.message.startsWith("fetch failed:");
+}
+
 const rawBaseUrl =
   typeof process !== "undefined" ? process.env.EXPO_PUBLIC_API_URL : undefined;
 
@@ -161,8 +174,12 @@ export async function request<T>(
       throw err;
     }
 
-    if (err instanceof DOMException && err.name === "AbortError") {
+    if (controller.signal.aborted || isAbortError(err)) {
       throw new NetworkError("Tiempo de espera agotado");
+    }
+
+    if (isFetchTransportError(err)) {
+      throw new NetworkError("Error de conexión de red");
     }
 
     if (err instanceof TypeError) {
@@ -235,10 +252,10 @@ async function refreshTokens(): Promise<string> {
       if (err instanceof ApiError || err instanceof NetworkError) {
         throw err;
       }
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (controller.signal.aborted || isAbortError(err)) {
         throw new NetworkError("Tiempo de espera agotado al renovar la sesión");
       }
-      if (err instanceof TypeError) {
+      if (isFetchTransportError(err) || err instanceof TypeError) {
         // Fallo de red: conservar tokens para poder reintentar más tarde.
         throw new NetworkError("Sin conexión al renovar la sesión");
       }
@@ -434,15 +451,7 @@ async function sendMultipart<T>(
 ): Promise<T> {
   const authHeaders = await getAuthHeaders();
   const form = new FormData();
-
-  if (photo.file) {
-    form.append("file", photo.file, photo.name);
-  } else {
-    form.append(
-      "file",
-      { uri: photo.uri, name: photo.name, type: photo.type } as unknown as Blob
-    );
-  }
+  form.append("file", photo.file, photo.name);
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 30000);
@@ -478,11 +487,11 @@ async function sendMultipart<T>(
       throw err;
     }
 
-    if (err instanceof DOMException && err.name === "AbortError") {
+    if (controller.signal.aborted || isAbortError(err)) {
       throw new NetworkError("Tiempo de espera agotado");
     }
 
-    if (err instanceof TypeError) {
+    if (isFetchTransportError(err) || err instanceof TypeError) {
       throw new NetworkError("Error de conexión de red");
     }
 

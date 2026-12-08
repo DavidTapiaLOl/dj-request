@@ -59,6 +59,17 @@
     },
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "5d8846e6-2eb4-410d-a88a-a954de44c1b3"
+      }
+    },
+    "owner": "david69tapia"
   }
 }

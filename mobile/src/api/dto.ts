@@ -90,7 +90,7 @@ export type ProfilePhotoUpload = {
   uri: string;
   name: string;
   type: string;
-  file?: Blob;
+  file: Blob;
 };
 
 // --- Solicitudes (Song Requests) ---

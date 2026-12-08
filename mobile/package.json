@@ -10,6 +10,7 @@
     "web:lan": "expo start --web --host lan --port 8081",
     "test:requests": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/request-list-state.test.mjs tests/room-realtime-coordinator.test.mjs",
     "test:share": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/room-invite-sharing.test.mjs",
+    "test:profile": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/profile-photo-upload.test.mjs",
     "lint": "npx expo lint",
     "typecheck": "npx tsc --noEmit"
   },
@@ -24,6 +25,7 @@
     "expo": "^58.1.1",
     "expo-asset": "~58.0.21",
     "expo-constants": "~58.0.16",
+    "expo-file-system": "~58.0.16",
     "expo-font": "~58.0.12",
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.17",

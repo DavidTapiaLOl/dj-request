@@ -49,7 +49,7 @@ Los recursos `assets/icon.png` (1024×1024), `assets/adaptive-icon.png` (1024×1
 
 - `npx expo install --check`: dependencias alineadas.
 - `npx expo-doctor`: 20/20 comprobaciones.
-- TypeScript, lint y 18/18 pruebas: correctos.
+- TypeScript, lint y 23/23 pruebas: correctos.
 - Exports Android y web: correctos. El export Android valida el bundle Hermes, no genera un APK.
 - Assets de marca: icono, adaptive icon, splash y favicon generados desde el SVG real; revisados visualmente y con la zona segura del adaptive icon verificada.
 - Prebuild CNG temporal: `compileSdk 37`, `targetSdk 36`, `minSdk 24`, arquitectura nueva y empaquetado nativo no legado.
@@ -181,6 +181,7 @@ Debe responder con `"live"`.
 ```cmd
 cd C:\Users\juand\dj-requests\mobile
 npm run test:requests
+npm run test:profile
 npm run typecheck
 npm run lint
 ```
@@ -250,7 +251,7 @@ curl -X POST http://127.0.0.1:5000/api/auth/login -H "Content-Type: application/
 - [x] TypeScript sin excepciones esperadas
 - [x] Expo Doctor para SDK 58 (20/20)
 - [x] Dependencias alineadas con Expo SDK 58
-- [x] 18/18 pruebas automatizadas
+- [x] 23/23 pruebas automatizadas
 - [x] Export Android y web
 - [x] API client con refresh coordinado
 - [x] Almacenamiento seguro de tokens

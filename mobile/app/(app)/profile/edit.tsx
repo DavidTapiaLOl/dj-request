@@ -71,7 +71,19 @@ const allFields: ProfileFormField[] = [
 function mapPhotoError(err: unknown): string {
   if (err instanceof ApiError) {
     const fileError = err.errors?.File?.[0];
-    return fileError || err.message || "No pudimos actualizar tu foto.";
+    if (fileError) {
+      return fileError;
+    }
+
+    if (err.status === 413) {
+      return "La imagen es demasiado grande (máximo 5 MB).";
+    }
+
+    if (err.status === 415) {
+      return "Formato no compatible. Usa JPEG o PNG.";
+    }
+
+    return err.message || "No pudimos actualizar tu foto.";
   }
 
   if (err instanceof NetworkError) {
