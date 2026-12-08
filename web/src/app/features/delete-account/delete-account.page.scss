@@ -1,0 +1,138 @@
+:host {
+  display: block;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--djr-space-5);
+  min-height: 100dvh;
+  padding: 20px 20px 40px;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 32rem;
+}
+
+.topbar__spacer {
+  width: 48px;
+  height: 48px;
+}
+
+.card {
+  width: 100%;
+  max-width: 32rem;
+  animation: djr-rise 250ms ease-out both;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--djr-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+h1 {
+  margin: var(--djr-space-2) 0 0;
+  font-size: clamp(1.75rem, 6vw, 2.25rem);
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+.lede {
+  margin: var(--djr-space-3) 0 0;
+  color: var(--djr-text-secondary);
+}
+
+strong {
+  color: var(--djr-text-primary);
+}
+
+.warning {
+  margin-top: var(--djr-space-5);
+  padding: var(--djr-space-4);
+  border: 1px solid var(--djr-danger);
+  border-radius: var(--djr-radius-control);
+  background: color-mix(in srgb, var(--djr-danger) 10%, transparent);
+}
+
+.warning h2 {
+  margin: 0 0 var(--djr-space-2);
+  font-size: 1rem;
+}
+
+.warning ul {
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--djr-text-secondary);
+}
+
+.warning li {
+  margin-bottom: var(--djr-space-1);
+}
+
+.warning p {
+  margin: var(--djr-space-3) 0 0;
+  color: var(--djr-text-primary);
+  font-weight: 600;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--djr-space-4);
+  margin-top: var(--djr-space-5);
+}
+
+.confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--djr-space-3);
+  color: var(--djr-text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.confirmation input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  accent-color: var(--djr-primary);
+}
+
+.button--danger {
+  background: var(--djr-danger);
+  color: #2a0a0a;
+}
+
+.button--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--djr-danger) 85%, black);
+}
+
+.help {
+  margin: var(--djr-space-4) 0 0;
+  color: var(--djr-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--djr-space-3);
+}
+
+.result p {
+  margin: 0;
+  color: var(--djr-text-secondary);
+}
+
+.result .button {
+  margin-top: var(--djr-space-3);
+}

@@ -208,6 +208,33 @@ Authorization: Bearer <accessToken>
 
 ---
 
+### DELETE /api/auth/account
+Elimina la cuenta del DJ autenticado, su perfil, su foto, sus playlists y todas sus salas. La base de datos borra en cascada sesiones, solicitudes y playlist canciones; el archivo de foto se elimina después de confirmar la transacción. Los registros de `AuditoriaAdmin` no tienen FK al DJ y se conservan.
+
+**Headers:**
+```
+Authorization: Bearer <accessToken>
+```
+
+**Request:**
+```json
+{
+  "password": "contraseña actual"
+}
+```
+
+**Response 204:** Sin cuerpo. SignalR desconecta las conexiones del DJ si el registro está disponible en memoria.
+
+**Errores:**
+- 400: `password` vacío (`ValidationProblemDetails`, clave `Password`) o contraseña incorrecta (misma clave, mensaje "La contrasena no es correcta.")
+- 401: Sin token, token inválido, usuario inexistente o cuenta bloqueada por intentos fallidos (ProblemDetails)
+- 403: Cuenta suspendida (ProblemDetails)
+- 429: Rate limit excedido (5/min por IP del cliente)
+
+La verificación de contraseña usa el lockout de Identity antes de abrir la transacción; la eliminación bloquea la fila del DJ con `SELECT ... FOR UPDATE` para evitar carreras con otras operaciones. Si el borrado del archivo falla, la cuenta ya está eliminada y se registra una advertencia sin exponer la ruta.
+
+---
+
 ### Configuración de Autenticación
 
 **Identity Options:**
@@ -228,6 +255,7 @@ Authorization: Bearer <accessToken>
   "RegisterPermitLimit": 5,
   "LoginPermitLimit": 10,
   "RefreshPermitLimit": 20,
+  "DeleteAccountPermitLimit": 5,
   "WindowMinutes": 1
 }
 ```

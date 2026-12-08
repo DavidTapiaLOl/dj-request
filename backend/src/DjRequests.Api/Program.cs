@@ -11,6 +11,7 @@ using DjRequests.Api.Modules.Administration.Options;
 using DjRequests.Api.Modules.Accounts.Options;
 using DjRequests.Api.Modules.Common;
 using DjRequests.Api.Modules.Accounts.Policies;
+using DjRequests.Api.Modules.Accounts.Services;
 using DjRequests.Api.Modules.Genres.Endpoints;
 using DjRequests.Api.Modules.Guests.Endpoints;
 using DjRequests.Api.Modules.Guests.Options;
@@ -316,6 +317,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("login", PartitionByClientIp(authOptions.LoginPermitLimit, window));
     options.AddPolicy("refresh", PartitionByClientIp(authOptions.RefreshPermitLimit, window));
     options.AddPolicy(
+        "delete-account",
+        PartitionByClientIp(authOptions.DeleteAccountPermitLimit, window));
+    options.AddPolicy(
         AdminAuthenticationDefaults.LoginRateLimitPolicy,
         PartitionByClientIp(adminAuthOptions.LoginPermitLimit, adminWindow));
     options.AddPolicy(
@@ -417,6 +421,7 @@ else
 }
 
 builder.Services.AddScoped<IProfileService, ProfileService>();
+builder.Services.AddScoped<IAccountDeletionService, AccountDeletionService>();
 
 builder.Services.AddOptions<RetentionOptions>()
     .Bind(builder.Configuration.GetSection(RetentionOptions.SectionName))

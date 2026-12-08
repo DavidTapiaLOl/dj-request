@@ -1,0 +1,135 @@
+<main class="page">
+  <header class="topbar">
+    <a class="icon-button" routerLink="/" aria-label="Volver al inicio">
+      <span aria-hidden="true">←</span>
+    </a>
+    <app-brand-logo />
+    <span class="topbar__spacer" aria-hidden="true"></span>
+  </header>
+
+  <article class="panel content" aria-labelledby="privacy-title">
+    <p class="eyebrow">POLÍTICA DE PRIVACIDAD</p>
+    <h1 id="privacy-title">Privacidad en DJ Requests</h1>
+    <p class="content__meta">Última actualización: 7 de diciembre de 2026.</p>
+
+    <section aria-labelledby="data-title">
+      <h2 id="data-title">Qué datos tratamos</h2>
+      <p>
+        DJ Requests permite que un DJ cree salas y que sus invitados envíen canciones o
+        playlists. Para prestar ese servicio tratamos estos datos:
+      </p>
+      <ul>
+        <li>
+          <strong>Cuenta del DJ:</strong> correo electrónico, contraseña (almacenada como
+          hash por el sistema de identidad, nunca en texto plano), nombre artístico, estado
+          de la cuenta y fechas de creación y actualización.
+        </li>
+        <li>
+          <strong>Perfil del DJ:</strong> descripción, año de inicio, enlaces a redes
+          sociales y, si el DJ lo sube, una foto de perfil.
+        </li>
+        <li>
+          <strong>Salas y contenido:</strong> nombre y código de la sala, fechas, zona
+          horaria, mensaje del DJ, solicitudes de canciones y playlists compartidas por los
+          invitados.
+        </li>
+        <li>
+          <strong>Sesiones de invitado:</strong> un token temporal y seudónimo que permite
+          participar en una sala concreta sin crear una cuenta.
+        </li>
+        <li>
+          <strong>Datos técnicos:</strong> registros necesarios para operar, proteger y
+          diagnosticar el servicio, como errores y eventos de seguridad. No registramos
+          contraseñas ni tokens en los logs.
+        </li>
+      </ul>
+      <p>
+        DJ Requests no reproduce audio, no integra Spotify ni otra plataforma de música, no
+        importa canciones y no infiere géneros automáticamente.
+      </p>
+    </section>
+
+    <section aria-labelledby="purpose-title">
+      <h2 id="purpose-title">Para qué los usamos</h2>
+      <ul>
+        <li>Crear y autenticar la cuenta del DJ.</li>
+        <li>Mostrar el perfil del DJ a los invitados de sus salas.</li>
+        <li>Permitir el envío, la consulta y la moderación de solicitudes y playlists.</li>
+        <li>Mantener la seguridad, prevenir abusos y cumplir obligaciones legales.</li>
+      </ul>
+      <p>
+        No vendemos datos personales, no los usamos para publicidad y no los cedemos a
+        terceros para fines ajenos al servicio.
+      </p>
+    </section>
+
+    <section aria-labelledby="retention-title">
+      <h2 id="retention-title">Cuánto tiempo los conservamos</h2>
+      <ul>
+        <li>
+          Las salas y su contenido temporal se eliminan siete días después de la fecha de
+          fin programada de la sala.
+        </li>
+        <li>
+          La cuenta, el perfil y la foto del DJ se conservan hasta que el DJ solicita la
+          eliminación de su cuenta.
+        </li>
+        <li>
+          Al eliminar la cuenta se borran el perfil, la foto, las salas y todo el contenido
+          asociado. La eliminación es irreversible.
+        </li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="sharing-title">
+      <h2 id="sharing-title">Dónde se alojan</h2>
+      <p>
+        Usamos proveedores de infraestructura para alojar la API, la base de datos y las
+        fotos de perfil. Esos proveedores tratan los datos por cuenta de DJ Requests y
+        únicamente para prestar el servicio. El acceso técnico está restringido al personal
+        autorizado.
+      </p>
+    </section>
+
+    <section aria-labelledby="rights-title">
+      <h2 id="rights-title">Tus derechos y cómo eliminar tu cuenta</h2>
+      <p>
+        Puedes solicitar acceso, corrección o eliminación de tus datos. Para eliminar la
+        cuenta desde la app, abre <strong>Perfil &gt; Eliminar cuenta</strong>, introduce tu
+        contraseña y confirma la acción.
+      </p>
+      <p>
+        También puedes usar la
+        <a routerLink="/delete-account">página de eliminación de cuenta</a>
+        desde cualquier navegador. Si necesitas ayuda, escribe a
+        <a href="mailto:juandavidtapia123@gmail.com">juandavidtapia123@gmail.com</a>.
+      </p>
+      <p class="content__note">
+        El correo de soporte es un marcador de posición que debe sustituirse por una
+        dirección real antes de publicar la aplicación.
+      </p>
+    </section>
+
+    <section aria-labelledby="minors-title">
+      <h2 id="minors-title">Menores de edad</h2>
+      <p>
+        El servicio está dirigido a personas adultas y a eventos organizados por DJs. Si
+        crees que un menor nos ha facilitado datos sin autorización, contacta con soporte
+        para eliminarlos.
+      </p>
+    </section>
+
+    <section aria-labelledby="changes-title">
+      <h2 id="changes-title">Cambios en esta política</h2>
+      <p>
+        Podemos actualizar esta política para reflejar cambios en el servicio o en la ley.
+        Publicaremos la versión vigente en esta misma página e indicaremos la fecha de
+        actualización.
+      </p>
+    </section>
+
+    <p class="content__back">
+      <a class="button button--secondary" routerLink="/">Volver al inicio</a>
+    </p>
+  </article>
+</main>

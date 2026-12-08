@@ -11,6 +11,7 @@
     "test:requests": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/request-list-state.test.mjs tests/room-realtime-coordinator.test.mjs",
     "test:share": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/room-invite-sharing.test.mjs",
     "test:profile": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/profile-photo-upload.test.mjs",
+    "test:account": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/account-deletion.test.mjs",
     "lint": "npx expo lint",
     "typecheck": "npx tsc --noEmit"
   },

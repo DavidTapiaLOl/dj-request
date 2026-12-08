@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using DjRequests.Api.Entities;
 using DjRequests.Api.Modules.Accounts.Dtos;
+using DjRequests.Api.Modules.Accounts.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -55,6 +56,16 @@ public static class AuthEndpoints
             .Produces<MeResponse>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status401Unauthorized)
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden);
+
+        group.MapDelete("/account", DeleteAccountAsync)
+            .RequireRateLimiting("delete-account")
+            .RequireAuthorization("ActiveDj")
+            .WithName("DeleteAccount")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces<ProblemDetails>(StatusCodes.Status401Unauthorized)
+            .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
+            .Produces<ProblemDetails>(StatusCodes.Status429TooManyRequests);
     }
 
     private static async Task<IResult> RegisterAsync(
@@ -255,6 +266,48 @@ public static class AuthEndpoints
         }
 
         return Results.Ok(new MeResponse(dj.Id, dj.Email!, dj.NombreArtistico));
+    }
+
+    private static async Task<IResult> DeleteAccountAsync(
+        [FromBody] DeleteAccountRequest request,
+        ClaimsPrincipal user,
+        IAccountDeletionService accountDeletionService,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Password))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["Password"] = new[] { "La contrasena es obligatoria." }
+            });
+        }
+
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(userId, out var djId))
+        {
+            return Results.Unauthorized();
+        }
+
+        var result = await accountDeletionService.DeleteAsync(
+            djId,
+            request.Password,
+            cancellationToken);
+
+        return result.Status switch
+        {
+            DeleteAccountStatus.Deleted => Results.NoContent(),
+            DeleteAccountStatus.InvalidPassword => Results.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    ["Password"] = new[] { "La contrasena no es correcta." }
+                }),
+            DeleteAccountStatus.LockedOut => Results.Problem(
+                detail: "La cuenta esta bloqueada temporalmente. Intenta de nuevo mas tarde.",
+                statusCode: StatusCodes.Status401Unauthorized,
+                title: "Cuenta bloqueada",
+                type: "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.2"),
+            _ => Results.Unauthorized()
+        };
     }
 
     private static bool IsAccountUniqueViolation(DbUpdateException exception)

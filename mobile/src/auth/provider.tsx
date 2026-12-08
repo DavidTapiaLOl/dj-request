@@ -21,11 +21,13 @@ export interface AuthContextType {
   isLoading: boolean;
   loginStatus: "checking" | "authenticated" | "unauthenticated";
   restoreError?: RestoreErrorType;
+  accountDeleted: boolean;
   setRestoreError: (value: RestoreErrorType | undefined) => void;
   restoreSession: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, artistName?: string) => Promise<void>;
   logout: () => Promise<void>;
+  completeAccountDeletion: () => Promise<void>;
   getAuthHeaders: () => Promise<Record<string, string>>;
   updateArtistName: (artistName: string) => void;
 }
@@ -41,6 +43,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     "checking" | "authenticated" | "unauthenticated"
   >("checking");
   const [restoreError, setRestoreError] = React.useState<RestoreErrorType | undefined>(undefined);
+  const [accountDeleted, setAccountDeleted] = React.useState(false);
 
   const applyAuthenticatedUser = React.useCallback((me: MeResponse) => {
     setUser({
@@ -168,6 +171,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       invalidateSessionGeneration();
       await loginApi(email, password);
       const me = await getMe();
+      setAccountDeleted(false);
       applyAuthenticatedUser(me);
     } catch (err) {
       throw err;
@@ -180,6 +184,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       const result = await registerApi(email, password, artistName ?? "");
       if (result.accessToken) {
         const me = await getMe();
+        setAccountDeleted(false);
         applyAuthenticatedUser(me);
       } else {
         throw new Error("Tu cuenta fue creada, pero no pudimos iniciar sesión. Intenta ingresar");
@@ -202,9 +207,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       setUser(null);
       setLoginStatus("unauthenticated");
       setRestoreError(undefined);
+      setAccountDeleted(false);
     } catch {
       // Conservar el estado de sesión local aunque falle el borrado.
     }
+  };
+
+  const completeAccountDeletion = async () => {
+    invalidateSessionGeneration();
+    try {
+      await storage.removeTokens();
+    } catch {
+      // La cuenta ya no existe; limpiar el estado local es lo importante.
+    }
+    setUser(null);
+    setLoginStatus("unauthenticated");
+    setRestoreError(undefined);
+    setAccountDeleted(true);
   };
 
   return (
@@ -214,11 +233,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         isLoading,
         loginStatus,
         restoreError,
+        accountDeleted,
         setRestoreError,
         restoreSession,
         login,
         register,
         logout,
+        completeAccountDeletion,
         getAuthHeaders: localGetAuthHeaders,
         updateArtistName,
       }}

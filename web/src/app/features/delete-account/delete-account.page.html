@@ -1,0 +1,106 @@
+<main class="page">
+  <header class="topbar">
+    <a class="icon-button" routerLink="/" aria-label="Volver al inicio">
+      <span aria-hidden="true">←</span>
+    </a>
+    <app-brand-logo />
+    <span class="topbar__spacer" aria-hidden="true"></span>
+  </header>
+
+  <section class="panel card" aria-labelledby="delete-title">
+    @if (deleted()) {
+      <div class="result" role="status" aria-live="polite">
+        <p class="eyebrow">CUENTA ELIMINADA</p>
+        <h1 id="delete-title">Tu cuenta se eliminó</h1>
+        <p>
+          Borramos tu perfil, tu foto, tus salas y el contenido asociado. Esta acción no se
+          puede deshacer.
+        </p>
+        <a class="button button--primary button--full" routerLink="/">Volver al inicio</a>
+      </div>
+    } @else {
+      <p class="eyebrow">ELIMINAR CUENTA</p>
+      <h1 id="delete-title">Eliminar tu cuenta de DJ</h1>
+      <p class="lede">
+        Esta página elimina permanentemente la cuenta y los datos asociados. También puedes
+        hacerlo desde la app en <strong>Perfil &gt; Eliminar cuenta</strong>.
+      </p>
+
+      <div class="warning" role="note">
+        <h2>Qué se elimina</h2>
+        <ul>
+          <li>Tu cuenta, correo y credenciales de acceso.</li>
+          <li>Tu perfil, foto y enlaces sociales.</li>
+          <li>Todas tus salas, mensajes, solicitudes y playlists compartidas.</li>
+        </ul>
+        <p>La eliminación es inmediata e irreversible.</p>
+      </div>
+
+      <form class="form" [formGroup]="form" (ngSubmit)="onSubmit()" novalidate>
+        <label class="field">
+          <span class="field__label">Correo electrónico</span>
+          <input
+            class="field__input"
+            [class.field__input--invalid]="showEmailError()"
+            type="email"
+            formControlName="email"
+            autocomplete="email"
+            inputmode="email"
+            autocapitalize="none"
+            spellcheck="false"
+            [attr.aria-invalid]="showEmailError() ? 'true' : null"
+            [attr.aria-describedby]="showEmailError() ? 'email-error' : null"
+            placeholder="tu@correo.com"
+          />
+          @if (showEmailError()) {
+            <span id="email-error" class="field__error" role="alert">{{ emailErrorMessage() }}</span>
+          }
+        </label>
+
+        <label class="field">
+          <span class="field__label">Contraseña actual</span>
+          <input
+            class="field__input"
+            [class.field__input--invalid]="showPasswordError()"
+            type="password"
+            formControlName="password"
+            autocomplete="current-password"
+            [attr.aria-invalid]="showPasswordError() ? 'true' : null"
+            [attr.aria-describedby]="showPasswordError() ? 'password-error' : null"
+          />
+          @if (showPasswordError()) {
+            <span id="password-error" class="field__error" role="alert">
+              Introduce tu contraseña actual.
+            </span>
+          }
+        </label>
+
+        <label class="confirmation">
+          <input type="checkbox" formControlName="confirmed" />
+          <span>
+            Entiendo que se eliminarán mi cuenta, mi perfil, mi foto, mis salas y todo el
+            contenido asociado, y que esta acción es irreversible.
+          </span>
+        </label>
+        @if (showConfirmationError()) {
+          <span class="field__error" role="alert">
+            Debes confirmar que entiendes las consecuencias.
+          </span>
+        }
+
+        @if (errorMessage()) {
+          <p class="form__error" role="alert">{{ errorMessage() }}</p>
+        }
+
+        <button class="button button--danger button--full" type="submit" [disabled]="submitting()">
+          {{ submitting() ? 'Eliminando cuenta…' : 'Eliminar mi cuenta' }}
+        </button>
+      </form>
+
+      <p class="help">
+        Si no recuerdas tu contraseña, contacta con soporte desde el correo indicado en la
+        <a routerLink="/privacy">política de privacidad</a>.
+      </p>
+    }
+  </section>
+</main>

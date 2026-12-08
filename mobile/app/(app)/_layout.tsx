@@ -52,6 +52,7 @@ export default function AppLayout() {
       <Stack.Screen name="room/[id]" options={{ title: "Sala" }} />
       <Stack.Screen name="profile/index" options={{ title: "Mi perfil" }} />
       <Stack.Screen name="profile/edit" options={{ title: "Editar perfil" }} />
+      <Stack.Screen name="profile/delete" options={{ title: "Eliminar cuenta" }} />
     </Stack>
   );
 }

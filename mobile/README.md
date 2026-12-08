@@ -15,6 +15,8 @@ App móvil para DJs construida con React Native + Expo + TypeScript, conectada a
 - [x] Preferencias globales de género independientes de los filtros
 - [x] Mensaje del DJ por sala con edición, eliminación y borrador conservado
 - [x] Solicitudes en tiempo real con SignalR, reconexión y reconciliación HTTP
+- [x] Eliminación de cuenta desde el perfil con contraseña y confirmación
+- [x] Enlaces a política de privacidad y eliminación de cuenta
 - [ ] Probar en dispositivo físico
 - [ ] Validar SignalR y refresh opaco en Android/iPhone físicos
 
@@ -24,9 +26,12 @@ Para usar una API desplegada, crear `mobile/.env` con:
 
 ```text
 EXPO_PUBLIC_API_URL=https://api.example.com
+EXPO_PUBLIC_WEB_URL=https://dj-requests-web.pages.dev
 ```
 
-No incluir claves de Supabase ni secretos en variables `EXPO_PUBLIC_*`. La app exige esta variable y falla de forma explicita si falta. Para web, `npx expo export --platform web`; una exportacion correcta no acredita el funcionamiento en Android/iPhone fisicos. Guia completa: `../docs/DEPLOY_BETA.md`.
+`EXPO_PUBLIC_API_URL` es obligatoria. `EXPO_PUBLIC_WEB_URL` solo alimenta los enlaces públicos de privacidad y eliminación; si falta, se usa `https://dj-requests-web.pages.dev`. La web debe servir `/privacy` y `/delete-account`.
+
+No incluir claves de Supabase ni secretos en variables `EXPO_PUBLIC_*`. La app exige `EXPO_PUBLIC_API_URL` y falla de forma explícita si falta. Para web, `npx expo export --platform web`; una exportacion correcta no acredita el funcionamiento en Android/iPhone fisicos. Guia completa: `../docs/DEPLOY_BETA.md`.
 
 ## Builds Android
 
@@ -49,7 +54,7 @@ Los recursos `assets/icon.png` (1024×1024), `assets/adaptive-icon.png` (1024×1
 
 - `npx expo install --check`: dependencias alineadas.
 - `npx expo-doctor`: 20/20 comprobaciones.
-- TypeScript, lint y 23/23 pruebas: correctos.
+- TypeScript, lint y 31/31 pruebas: correctos.
 - Exports Android y web: correctos. El export Android valida el bundle Hermes, no genera un APK.
 - Assets de marca: icono, adaptive icon, splash y favicon generados desde el SVG real; revisados visualmente y con la zona segura del adaptive icon verificada.
 - Prebuild CNG temporal: `compileSdk 37`, `targetSdk 36`, `minSdk 24`, arquitectura nueva y empaquetado nativo no legado.
@@ -169,7 +174,15 @@ Debe responder con `"live"`.
 14. Las preferencias del público representan todas las solicitudes y no cambian al buscar, filtrar o destacar
 15. En la tarjeta "Mensaje del DJ", añade o edita un texto de hasta 300 caracteres, guárdalo o quítalo con confirmación; un 409 conserva el borrador y actualiza la versión de la sala
 
-### 6. Cerrar sesión
+### 6. Eliminar cuenta
+1. Ir a **Perfil > Eliminar mi cuenta**
+2. Leer la advertencia, introducir la contraseña actual y marcar la confirmación
+3. Presionar **Eliminar mi cuenta definitivamente**
+4. La API responde 204 y elimina perfil, foto, salas, playlists y solicitudes; la app borra los tokens locales y detiene SignalR
+5. El login muestra un aviso de éxito; una contraseña incorrecta devuelve 400 sin borrar nada
+6. El enlace **Política de privacidad** abre la web pública
+
+### 7. Cerrar sesión
 1. En cualquier pantalla, ir a la opción de logout
 2. Borra credenciales de expo-secure-store
 3. Navega de vuelta a la pantalla de login
@@ -181,7 +194,9 @@ Debe responder con `"live"`.
 ```cmd
 cd C:\Users\juand\dj-requests\mobile
 npm run test:requests
+npm run test:share
 npm run test:profile
+npm run test:account
 npm run typecheck
 npm run lint
 ```
@@ -240,6 +255,7 @@ curl -X POST http://127.0.0.1:5000/api/auth/login -H "Content-Type: application/
 **Pendientes de probar en dispositivo físico:**
 - [ ] Flujo completo: registro → login → crear sala → detalle/QR → pausar → reabrir → cerrar → logout → login
 - [ ] Manejo de errores de red vs credenciales inválidas
+- [ ] Eliminar cuenta desde Android e iPhone, incluido el aviso de login y los enlaces web
 - [ ] Refresco de token en tiempo real
 - [ ] Conversión de zona horaria en el dispositivo
 - [ ] Selector nativo de fecha/hora en Android y iPhone
@@ -251,7 +267,7 @@ curl -X POST http://127.0.0.1:5000/api/auth/login -H "Content-Type: application/
 - [x] TypeScript sin excepciones esperadas
 - [x] Expo Doctor para SDK 58 (20/20)
 - [x] Dependencias alineadas con Expo SDK 58
-- [x] 23/23 pruebas automatizadas
+- [x] 31/31 pruebas automatizadas
 - [x] Export Android y web
 - [x] API client con refresh coordinado
 - [x] Almacenamiento seguro de tokens

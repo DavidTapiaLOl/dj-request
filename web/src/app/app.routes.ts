@@ -28,6 +28,17 @@ export const routes: Routes = [
     title: 'DJ Requests — Sala',
   },
   {
+    path: 'privacy',
+    loadComponent: () => import('./features/privacy/privacy.page').then((m) => m.PrivacyPage),
+    title: 'DJ Requests — Privacidad',
+  },
+  {
+    path: 'delete-account',
+    loadComponent: () =>
+      import('./features/delete-account/delete-account.page').then((m) => m.DeleteAccountPage),
+    title: 'DJ Requests — Eliminar cuenta',
+  },
+  {
     path: '**',
     loadComponent: () => import('./features/not-found/not-found.page').then((m) => m.NotFoundPage),
     title: 'DJ Requests — Página no encontrada',

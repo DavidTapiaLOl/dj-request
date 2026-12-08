@@ -165,6 +165,10 @@ export async function request<T>(
       throw buildApiError(response.status, errorData, retryAfter);
     }
 
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
     const data = (await response.json()) as T;
     return data;
   } catch (err) {
@@ -320,6 +324,12 @@ export async function registerApi(
 
 export async function getMe(): Promise<MeResponse> {
   return await request<MeResponse>("GET", "/api/auth/me");
+}
+
+export async function deleteAccountApi(password: string): Promise<void> {
+  await request<undefined>("DELETE", "/api/auth/account", {
+    body: { password },
+  });
 }
 
 export async function getAuthHeaders(): Promise<Record<string, string>> {

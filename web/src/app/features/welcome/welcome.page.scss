@@ -98,10 +98,33 @@
 }
 
 .footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--djr-space-2);
   margin: 0;
   color: var(--djr-text-secondary);
   font-size: 0.75rem;
   text-align: center;
+}
+
+.footer p {
+  margin: 0;
+}
+
+.footer nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--djr-space-2);
+}
+
+.footer a {
+  color: var(--djr-text-secondary);
+  text-underline-offset: 2px;
+}
+
+.footer a:hover {
+  color: var(--djr-text-primary);
 }
 
 @media (min-width: 640px) {

@@ -94,13 +94,16 @@ Crear `mobile/.env` local con:
 
 ```text
 EXPO_PUBLIC_API_URL=https://api.example.com
+EXPO_PUBLIC_WEB_URL=https://dj-requests-web.pages.dev
 ```
+
+`EXPO_PUBLIC_WEB_URL` es la base de los enlaces públicos de privacidad y eliminación de cuenta; si falta, la app usa `https://dj-requests-web.pages.dev`. La web debe exponer `/privacy` y `/delete-account` y coincidir con las URLs declaradas en Google Play Console.
 
 No incluir claves de Supabase ni secretos en variables `EXPO_PUBLIC_*`.
 
 Los perfiles de `mobile/eas.json` fijan la API pública para builds: `preview` produce un APK de distribución interna y `production` un AAB. El identificador Android definitivo es `com.djrequests.app`. No se ha vinculado el repositorio con un proyecto EAS ni se ha creado un artefacto nativo.
 
-La migración local a Expo SDK 58 quedó validada con Expo Doctor 20/20, TypeScript, lint, 18/18 pruebas y exports Android/web. Un prebuild CNG temporal confirmó `compileSdk 37`, `targetSdk 36`, `minSdk 24`, arquitectura nueva, empaquetado no legado y los permisos previstos. Los recursos de marca de `mobile/assets/` se generaron desde `docs/brand/dj-requests-mark.svg` con fondo `#0B0D12`: icono, adaptive icon con zona segura, splash y favicon. No se compiló APK local porque no hay JDK instalado, por lo que páginas Android de 16 KB y comportamiento en dispositivo siguen pendientes. `npm audit --omit=dev` reporta tres avisos moderados transitivos de `minimatch` dentro de `@expo/fingerprint`; la corrección automática incompatible propone degradar Expo a SDK 52.
+La migración local a Expo SDK 58 quedó validada con Expo Doctor 20/20, TypeScript, lint, 31/31 pruebas y exports Android/web. Un prebuild CNG temporal confirmó `compileSdk 37`, `targetSdk 36`, `minSdk 24`, arquitectura nueva, empaquetado no legado y los permisos previstos. Los recursos de marca de `mobile/assets/` se generaron desde `docs/brand/dj-requests-mark.svg` con fondo `#0B0D12`: icono, adaptive icon con zona segura, splash y favicon. No se compiló APK local porque no hay JDK instalado, por lo que páginas Android de 16 KB y comportamiento en dispositivo siguen pendientes. `npm audit --omit=dev` reporta tres avisos moderados transitivos de `minimatch` dentro de `@expo/fingerprint`; la corrección automática incompatible propone degradar Expo a SDK 52.
 
 ## Orden de despliegue
 
@@ -138,18 +141,20 @@ En el plan gratuito Render suspende la instancia por inactividad: SignalR se cor
 2. Directorio raíz: `web`. Comando de build: `npm ci && npm run build`. Directorio de salida: `dist/dj-requests-web/browser`.
 3. Definir `DJ_REQUESTS_API_BASE=https://dj-requests-api.onrender.com/api`.
 4. En `web/public/_headers`, el placeholder `https://API_DOMAIN_PLACEHOLDER` ya fue sustituido por `https://dj-requests-api.onrender.com` en `connect-src` e `img-src`; `script-src` sigue sin `unsafe-inline`.
-5. No publicar `_redirects` ni un `404.html` de raíz: Pages usa su fallback SPA nativo y sirve `index.html` en las rutas directas y al recargar. Un rewrite a `/index.html` entra en bucle con la normalización de `.html` de Pages y se descarta; un `404.html` raíz desactiva el fallback. Limitación aceptada: un asset inexistente también recibe `index.html` con `Content-Type: text/html`. Verificar `/join/:code`, `/room/:roomId` y `/room/:roomId/dj`.
+5. No publicar `_redirects` ni un `404.html` de raíz: Pages usa su fallback SPA nativo y sirve `index.html` en las rutas directas y al recargar. Un rewrite a `/index.html` entra en bucle con la normalización de `.html` de Pages y se descarta; un `404.html` raíz desactiva el fallback. Limitación aceptada: un asset inexistente también recibe `index.html` con `Content-Type: text/html`. Verificar `/join/:code`, `/room/:roomId`, `/room/:roomId/dj`, `/privacy` y `/delete-account`.
 6. Configurar el dominio HTTPS y probar el flujo de invitado completo.
 
 `runtime-config.js` e `index.html` se sirven con `Cache-Control: no-cache`; no cachear el archivo de configuración entre despliegues.
 
 ### 4. Móvil
 
-1. Configurar `EXPO_PUBLIC_API_URL` con la API pública.
-2. Verificar login, salas, QR, compartir, solicitudes, SignalR, reconexión, fotos y perfil contra la API real.
-3. Para web, `npx expo export --platform web`; una exportación correcta no valida el binario nativo.
-4. Usar el identificador definitivo `com.djrequests.app`; no cambiarlo después del primer build. No crear cuentas de tienda ni publicar sin decisión explícita.
-5. Los recursos `mobile/assets/icon.png`, `adaptive-icon.png`, `splash.png` y `favicon.png` ya usan el logo real de `docs/brand/dj-requests-mark.svg`; revisar visualmente el splash en un build de release porque Expo Go y los development builds no lo representan por completo.
+1. Configurar `EXPO_PUBLIC_API_URL` con la API pública y `EXPO_PUBLIC_WEB_URL` con la web pública.
+2. Verificar login, salas, QR, compartir, solicitudes, SignalR, reconexión, fotos, perfil y eliminación de cuenta contra la API real.
+3. Abrir «Perfil > Eliminar cuenta», comprobar contraseña incorrecta, confirmación obligatoria, éxito y el aviso en login; verificar que privacidad abre `/privacy` en el navegador.
+4. Para web, `npx expo export --platform web`; una exportación correcta no valida el binario nativo.
+5. Usar el identificador definitivo `com.djrequests.app`; no cambiarlo después del primer build. No crear cuentas de tienda ni publicar sin decisión explícita.
+6. Para Google Play, declarar en la ficha la URL de eliminación de cuenta (`https://dj-requests-web.pages.dev/delete-account`) y la política de privacidad (`/privacy`), y completar el formulario de seguridad de datos. Sustituir antes el correo de contacto de privacidad.
+7. Los recursos `mobile/assets/icon.png`, `adaptive-icon.png`, `splash.png` y `favicon.png` ya usan el logo real de `docs/brand/dj-requests-mark.svg`; revisar visualmente el splash en un build de release porque Expo Go y los development builds no lo representan por completo.
 
 ## Migraciones
 
@@ -288,6 +293,8 @@ npm run typecheck
 npm run lint
 npm run test:requests
 npm run test:share
+npm run test:profile
+npm run test:account
 npx expo export --platform web
 npx expo export --platform android
 ```
@@ -297,6 +304,7 @@ Externo, después de desplegar:
 - `GET /health/live` y `/health/ready` por HTTPS.
 - Registro/login de DJ, crear sala, abrir `/join/{codigo}` en otro dispositivo, enviar canción y verla en la app del DJ.
 - Subir/reemplazar foto y comprobar que la web la muestra sin exponer el bucket.
+- Eliminar una cuenta de prueba desde la app y desde `/delete-account`: comprobar 204, desaparición de salas/foto, aviso en login y revocación del refresh token.
 - Probar SignalR, reconexión y suspensión de Render.
 - Comprobar CORS/WebSocket con el origen exacto de Cloudflare Pages.
 - Verificar que `anon`/`authenticated` no leen tablas ni objetos de Storage.
@@ -330,6 +338,8 @@ El procesamiento valida JPEG/PNG reales, aplica la orientación EXIF, limita dim
 - Verificar el proyecto de Supabase, el bucket privado, el endurecimiento y las migraciones; el usuario confirmó que están aplicados, pero el agente no los verificó.
 - Verificar Supabase Storage con una clave `sb_secret_...` real, Data Protection con certificado, CORS, SignalR y retención en producción.
 - Probar en Android/iPhone físicos y decidir el canal de distribución.
+- Sustituir `soporte@ejemplo.com` en `/privacy` por un correo real y declarar las URLs de privacidad y eliminación en Google Play Console.
+- Probar `DELETE /api/auth/account` en producción con una cuenta desechable; no requiere migración nueva porque usa las tablas existentes.
 - Compilar e inspeccionar el primer APK con `com.djrequests.app` y los assets de marca definitivos antes de declarar compatibilidad con páginas de 16 KB.
 - Confirmar en el servicio desplegado el tratamiento real de `X-Forwarded-For` antes de confiar en el rate limiting público por IP.
 - Actualizar el runtime local 10.0.12 si se ejecuta la API fuera de Docker en un entorno expuesto; la imagen final ya usa 10.0.15.

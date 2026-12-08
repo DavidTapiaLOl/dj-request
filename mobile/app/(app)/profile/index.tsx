@@ -22,6 +22,7 @@ import {
   socialPlatforms,
   type SocialPlatformKey,
 } from "@/features/profile/profileForm";
+import { PRIVACY_URL } from "@/config/publicUrls";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { ScreenHeader } from "@/components/ScreenHeader";
 import { AppButton } from "@/components/AppButton";
@@ -216,6 +217,37 @@ export default function ProfileScreen() {
             <Text style={styles.visibilityNote}>
               Tu perfil es visible para los invitados de tus salas.
             </Text>
+
+            <View style={styles.dangerZone}>
+              <Text style={styles.dangerTitle}>Zona de peligro</Text>
+              <Text style={styles.dangerText}>
+                Eliminar tu cuenta borra tu perfil, tu foto y todas tus salas de forma
+                permanente.
+              </Text>
+              <AppButton
+                title="Eliminar mi cuenta"
+                variant="danger"
+                iconName="trash-outline"
+                onPress={() => router.push("/(app)/profile/delete")}
+                style={styles.dangerButton}
+              />
+            </View>
+
+            <Pressable
+              onPress={() => {
+                Linking.openURL(PRIVACY_URL).catch(() => {
+                  setLinkError("No pudimos abrir la política de privacidad.");
+                });
+              }}
+              accessibilityRole="link"
+              accessibilityLabel="Abrir política de privacidad"
+              style={({ pressed }) => [
+                styles.privacyLink,
+                pressed && styles.socialRowPressed,
+              ]}
+            >
+              <Text style={styles.privacyText}>Política de privacidad</Text>
+            </Pressable>
           </FadeInView>
         ) : null}
       </ScrollView>
@@ -344,5 +376,39 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     textAlign: "center",
     marginTop: spacing.md,
+  },
+  dangerZone: {
+    backgroundColor: colors.surface,
+    borderColor: colors.danger,
+    borderWidth: 1,
+    borderRadius: radius.card,
+    padding: spacing.lg,
+    marginTop: spacing.xl,
+  },
+  dangerTitle: {
+    ...typography.cardTitle,
+    color: colors.danger,
+    marginBottom: spacing.sm,
+  },
+  dangerText: {
+    ...typography.body,
+    color: colors.textSecondary,
+    lineHeight: 22,
+    marginBottom: spacing.md,
+  },
+  dangerButton: {
+    width: "100%",
+  },
+  privacyLink: {
+    minHeight: 48,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: radius.control,
+    marginTop: spacing.sm,
+  },
+  privacyText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    textDecorationLine: "underline",
   },
 });

@@ -1,7 +1,8 @@
 import * as React from "react";
-import { View, Text, StyleSheet, Pressable } from "react-native";
+import { View, Text, StyleSheet, Pressable, Linking } from "react-native";
 import { useRouter } from "expo-router";
 import { useAuth } from "../../src/auth/provider";
+import { PRIVACY_URL } from "@/config/publicUrls";
 import { AppButton } from "@/components/AppButton";
 import { AppTextField } from "@/components/AppTextField";
 import { AuthScreenContainer } from "@/components/AuthScreenContainer";
@@ -11,7 +12,7 @@ import { colors, spacing, typography } from "@/theme/theme";
 
 export default function LoginScreen() {
   const router = useRouter();
-  const { login, restoreError } = useAuth();
+  const { login, restoreError, accountDeleted } = useAuth();
 
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -84,6 +85,14 @@ export default function LoginScreen() {
   return (
     <AuthScreenContainer>
       <FadeInView>
+        {accountDeleted && (
+          <View style={styles.deletedBanner}>
+            <Text style={styles.deletedBannerText}>
+              Tu cuenta se eliminó correctamente. Gracias por usar DJ Requests.
+            </Text>
+          </View>
+        )}
+
         {restoreError === "session_expired" && (
           <View style={styles.expiredBanner}>
             <Text style={styles.expiredBannerText}>
@@ -160,6 +169,17 @@ export default function LoginScreen() {
             <Text style={styles.link}>Crear cuenta</Text>
           </Text>
         </Pressable>
+
+        <Pressable
+          onPress={() => {
+            Linking.openURL(PRIVACY_URL).catch(() => undefined);
+          }}
+          accessibilityRole="link"
+          accessibilityLabel="Abrir política de privacidad"
+          style={styles.privacyLink}
+        >
+          <Text style={styles.privacyText}>Política de privacidad</Text>
+        </Pressable>
       </FadeInView>
     </AuthScreenContainer>
   );
@@ -181,6 +201,19 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     textAlign: "center",
     marginTop: spacing.sm,
+  },
+  deletedBanner: {
+    padding: spacing.md,
+    backgroundColor: colors.surfaceRaised,
+    borderColor: colors.success,
+    borderWidth: 1,
+    borderRadius: 12,
+    marginBottom: spacing.lg,
+  },
+  deletedBannerText: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    textAlign: "center",
   },
   expiredBanner: {
     padding: spacing.md,
@@ -227,5 +260,16 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontSize: 14,
     fontWeight: "600",
+  },
+  privacyLink: {
+    minHeight: 48,
+    justifyContent: "center",
+    alignItems: "center",
+    marginTop: spacing.sm,
+  },
+  privacyText: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    textDecorationLine: "underline",
   },
 });

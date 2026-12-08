@@ -59,6 +59,8 @@ npm test -- --watch=false
 - `/join/:code`: entrada por enlace o QR; intenta unirse automáticamente.
 - `/room/:roomId`: sala del invitado; exige una sesión válida para esa sala.
 - `/room/:roomId/dj`: perfil público del DJ de la sala.
+- `/privacy`: política de privacidad pública, retención y enlaces de eliminación.
+- `/delete-account`: formulario público de eliminación para DJs. Inicia sesión con correo y contraseña, llama a `DELETE /api/auth/account` y descarta el token de la memoria; no hay otra pantalla de autenticación de DJ en la web.
 - `*`: página no encontrada.
 
 La identidad visual usa la marca de `../docs/brand/dj-requests-mark.svg` y las reglas de `../docs/DESIGN_SYSTEM.md`. El formulario de solicitudes usa etiquetas `.sr-only` con placeholders visibles según el mockup aprobado; los errores y la nota de obligatoriedad siguen siendo visibles.
@@ -80,9 +82,11 @@ La identidad visual usa la marca de `../docs/brand/dj-requests-mark.svg` y las r
 - `POST /api/guest/rooms/{roomId}/requests`
 - `GET /api/guest/rooms/{roomId}/requests?page&pageSize`
 - `GET /api/generos` (catálogo activo, solo lectura)
+- `POST /api/auth/login` y `DELETE /api/auth/account` (solo desde `/delete-account`; el token vive en memoria y se descarta al terminar)
 
 ## Límites conocidos
 
 - El enlace/QR usa `http://localhost:4200/join/CODIGO`; `localhost` no es accesible desde otro teléfono. La configuración LAN queda pendiente y no se desactivaron los validadores de seguridad.
 - No hay WebSockets ni polling: la lista y el mensaje del DJ se actualizan con "Actualizar" y "Cargar más". El mensaje se muestra solo si tiene contenido y conserva sus saltos de línea.
 - La web aún no está desplegada; la configuración para Cloudflare Pages está preparada. La API pública es `https://dj-requests-api.onrender.com`.
+- `soporte@ejemplo.com` en `/privacy` es un marcador de posición visible; debe sustituirse por un correo real antes de publicar en Google Play.
