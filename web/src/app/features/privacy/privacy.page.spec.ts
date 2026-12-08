@@ -26,7 +26,7 @@ describe('PrivacyPage', () => {
     expect(text).toContain('No vendemos datos personales');
   });
 
-  it('links to the account deletion page and marks the support placeholder', () => {
+  it('links to the account deletion page and publishes the support email', () => {
     const fixture = TestBed.createComponent(PrivacyPage);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
@@ -36,7 +36,6 @@ describe('PrivacyPage', () => {
     );
     expect(deleteLink?.getAttribute('href')).toBe('/delete-account');
 
-    expect(compiled.textContent).toContain('marcador de posición');
     expect(compiled.textContent).toContain('juandavidtapia123@gmail.com');
   });
 });
