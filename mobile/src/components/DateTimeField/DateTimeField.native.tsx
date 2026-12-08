@@ -8,10 +8,7 @@ import {
   StyleSheet,
   Platform,
 } from "react-native";
-import DateTimePicker, {
-  DateTimePickerAndroid,
-  type DateTimePickerEvent,
-} from "@react-native-community/datetimepicker";
+import DateTimePicker from "@expo/ui/community/datetime-picker";
 import { Ionicons } from "@expo/vector-icons";
 import type { DateTimeFieldProps } from "./types";
 import { colors, radius, spacing } from "../../theme/theme";
@@ -69,33 +66,27 @@ export default function DateTimeField({
 }: DateTimeFieldProps) {
   const [iosVisible, setIosVisible] = React.useState(false);
   const [iosDate, setIosDate] = React.useState<Date>(() => initialDate(value));
-
-  const handleAndroidDate = React.useCallback(
-    (event: DateTimePickerEvent, selected?: Date) => {
-      if (event.type === "dismissed" || !selected) return;
-      const currentDate = selected;
-      DateTimePickerAndroid.open({
-        value: currentDate,
-        mode: "time",
-        is24Hour: true,
-        display: "default",
-        onChange: (timeEvent, timeSelected) => {
-          if (timeEvent.type === "dismissed" || !timeSelected) return;
-          onChange(formatLocal(mergeDateAndTime(currentDate, timeSelected)));
-        },
-      });
-    },
-    [onChange]
-  );
+  const [androidStep, setAndroidStep] = React.useState<"date" | "time" | null>(null);
+  const [androidDate, setAndroidDate] = React.useState<Date>(() => initialDate(value));
 
   const openAndroid = React.useCallback(() => {
-    DateTimePickerAndroid.open({
-      value: initialDate(value),
-      mode: "date",
-      display: "calendar",
-      onChange: handleAndroidDate,
-    });
-  }, [value, handleAndroidDate]);
+    setAndroidDate(initialDate(value));
+    setAndroidStep("date");
+  }, [value]);
+
+  const handleAndroidValueChange = React.useCallback(
+    (_event: unknown, selected: Date) => {
+      if (androidStep === "date") {
+        setAndroidDate(selected);
+        setAndroidStep("time");
+        return;
+      }
+
+      onChange(formatLocal(mergeDateAndTime(androidDate, selected)));
+      setAndroidStep(null);
+    },
+    [androidDate, androidStep, onChange]
+  );
 
   const openIos = React.useCallback(() => {
     setIosDate(initialDate(value));
@@ -149,6 +140,19 @@ export default function DateTimeField({
         />
       </TouchableOpacity>
 
+      {Platform.OS === "android" && androidStep ? (
+        <DateTimePicker
+          key={androidStep}
+          value={androidDate}
+          mode={androidStep}
+          display={androidStep === "date" ? "calendar" : "clock"}
+          presentation="dialog"
+          is24Hour
+          onValueChange={handleAndroidValueChange}
+          onDismiss={() => setAndroidStep(null)}
+        />
+      ) : null}
+
       {Platform.OS === "ios" && (
         <Modal visible={iosVisible} transparent animationType="slide">
           <View style={styles.modalOverlay}>
@@ -166,10 +170,7 @@ export default function DateTimeField({
                 value={iosDate}
                 mode="datetime"
                 display="spinner"
-                minuteInterval={1}
-                onChange={(_, d) => {
-                  if (d) setIosDate(d);
-                }}
+                onValueChange={(_, date) => setIosDate(date)}
               />
             </View>
           </View>

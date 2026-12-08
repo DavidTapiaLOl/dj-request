@@ -9,6 +9,8 @@ import {
   Pressable,
   StyleProp,
   TextStyle,
+  type TextInputInstance,
+  type TextInputProps,
   ViewStyle,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -24,7 +26,6 @@ import {
 interface WebTextInputStyle extends TextStyle {
   WebkitTextFillColor?: string;
   WebkitBoxShadow?: string;
-  outlineStyle?: "none";
   outlineWidth?: number;
 }
 
@@ -37,7 +38,6 @@ const webTextInputStyle: WebTextInputStyle | undefined =
     ? {
         WebkitTextFillColor: colors.textPrimary,
         WebkitBoxShadow: `0 0 0 1000px ${colors.surfaceRaised} inset`,
-        outlineStyle: "none",
         outlineWidth: 0,
       }
     : undefined;
@@ -59,10 +59,10 @@ interface AppTextFieldProps {
   secureTextEntry?: boolean;
   showPasswordToggle?: boolean;
   keyboardType?: KeyboardTypeOptions;
-  autoComplete?: TextInput["props"]["autoComplete"];
-  autoCapitalize?: TextInput["props"]["autoCapitalize"];
+  autoComplete?: TextInputProps["autoComplete"];
+  autoCapitalize?: TextInputProps["autoCapitalize"];
   autoCorrect?: boolean;
-  textContentType?: TextInput["props"]["textContentType"];
+  textContentType?: TextInputProps["textContentType"];
   placeholder?: string;
   placeholderTextColor?: string;
   helpText?: string;
@@ -108,7 +108,7 @@ export function AppTextField({
 }: AppTextFieldProps) {
   const [focused, setFocused] = React.useState(false);
   const [passwordVisible, setPasswordVisible] = React.useState(false);
-  const inputRef = React.useRef<TextInput>(null);
+  const inputRef = React.useRef<TextInputInstance>(null);
   const showError = hasError || Boolean(errorText);
 
   const handleFocus = React.useCallback(() => {

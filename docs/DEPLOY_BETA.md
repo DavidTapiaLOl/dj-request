@@ -33,7 +33,7 @@ dotnet list backend\tests\DjRequests.IntegrationTests\DjRequests.IntegrationTest
 | PostgreSQL 17 | Supabase Postgres | Conexión directa o pooler de sesión; TLS validado. |
 | Fotos procesadas | Supabase Storage, bucket privado | Solo el backend usa la clave secreta `sb_secret_...` (o `service_role` legacy). |
 | Web Angular de invitados | Cloudflare Pages | SPA con fallback nativo de Pages; API por configuración runtime. |
-| App Expo | Expo Go / build Android posterior | `EXPO_PUBLIC_API_URL` apunta a la API pública. |
+| App Expo | Expo SDK 58 / build Android posterior | `EXPO_PUBLIC_API_URL` apunta a la API pública. |
 | Data Protection | Tabla `data_protection_keys` en PostgreSQL | Identidad de aplicación estable; certificado opcional. |
 
 No hay Redis, backplane de SignalR, microservicios, Supabase Auth ni migraciones automáticas al arrancar.
@@ -98,6 +98,10 @@ EXPO_PUBLIC_API_URL=https://api.example.com
 
 No incluir claves de Supabase ni secretos en variables `EXPO_PUBLIC_*`.
 
+Los perfiles de `mobile/eas.json` fijan la API pública para builds: `preview` produce un APK de distribución interna y `production` un AAB. El identificador Android definitivo es `com.djrequests.app`. No se ha vinculado el repositorio con un proyecto EAS ni se ha creado un artefacto nativo.
+
+La migración local a Expo SDK 58 quedó validada con Expo Doctor 20/20, TypeScript, lint, 18/18 pruebas y exports Android/web. Un prebuild CNG temporal confirmó `compileSdk 37`, `targetSdk 36`, `minSdk 24`, arquitectura nueva, empaquetado no legado y los permisos previstos. Los recursos de marca de `mobile/assets/` se generaron desde `docs/brand/dj-requests-mark.svg` con fondo `#0B0D12`: icono, adaptive icon con zona segura, splash y favicon. No se compiló APK local porque no hay JDK instalado, por lo que páginas Android de 16 KB y comportamiento en dispositivo siguen pendientes. `npm audit --omit=dev` reporta tres avisos moderados transitivos de `minimatch` dentro de `@expo/fingerprint`; la corrección automática incompatible propone degradar Expo a SDK 52.
+
 ## Orden de despliegue
 
 ### 1. Supabase Postgres
@@ -143,8 +147,9 @@ En el plan gratuito Render suspende la instancia por inactividad: SignalR se cor
 
 1. Configurar `EXPO_PUBLIC_API_URL` con la API pública.
 2. Verificar login, salas, QR, compartir, solicitudes, SignalR, reconexión, fotos y perfil contra la API real.
-3. Para web, `npx expo export --platform web`; no se publica en tiendas en esta fase.
-4. No cambiar identificadores de Android/iOS ni crear cuentas de tienda sin decisión explícita.
+3. Para web, `npx expo export --platform web`; una exportación correcta no valida el binario nativo.
+4. Usar el identificador definitivo `com.djrequests.app`; no cambiarlo después del primer build. No crear cuentas de tienda ni publicar sin decisión explícita.
+5. Los recursos `mobile/assets/icon.png`, `adaptive-icon.png`, `splash.png` y `favicon.png` ya usan el logo real de `docs/brand/dj-requests-mark.svg`; revisar visualmente el splash en un build de release porque Expo Go y los development builds no lo representan por completo.
 
 ## Migraciones
 
@@ -284,6 +289,7 @@ npm run lint
 npm run test:requests
 npm run test:share
 npx expo export --platform web
+npx expo export --platform android
 ```
 
 Externo, después de desplegar:
@@ -324,6 +330,7 @@ El procesamiento valida JPEG/PNG reales, aplica la orientación EXIF, limita dim
 - Verificar el proyecto de Supabase, el bucket privado, el endurecimiento y las migraciones; el usuario confirmó que están aplicados, pero el agente no los verificó.
 - Verificar Supabase Storage con una clave `sb_secret_...` real, Data Protection con certificado, CORS, SignalR y retención en producción.
 - Probar en Android/iPhone físicos y decidir el canal de distribución.
+- Compilar e inspeccionar el primer APK con `com.djrequests.app` y los assets de marca definitivos antes de declarar compatibilidad con páginas de 16 KB.
 - Confirmar en el servicio desplegado el tratamiento real de `X-Forwarded-For` antes de confiar en el rate limiting público por IP.
 - Actualizar el runtime local 10.0.12 si se ejecuta la API fuera de Docker en un entorno expuesto; la imagen final ya usa 10.0.15.
 - Los avisos NU1902/NU1903 están cerrados; no quedan paquetes vulnerables reportados por `dotnet list package --vulnerable --include-transitive`.

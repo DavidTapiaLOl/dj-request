@@ -1,8 +1,7 @@
 # DJ Requests - App Móvil
 
 ## Descripción
-App móvil para DJs construida con React Native + Expo + TypeScript, conectada al backend real. 
-Demo para presentación mañana usando Expo Go, sin APK ni publicación.
+App móvil para DJs construida con React Native + Expo + TypeScript, conectada al backend real. Usa Expo SDK 58, React Native 0.88 y Continuous Native Generation (CNG).
 
 ## Estado de implementación
 - [x] Pantallas de autenticación (Login, Registro)
@@ -28,6 +27,36 @@ EXPO_PUBLIC_API_URL=https://api.example.com
 ```
 
 No incluir claves de Supabase ni secretos en variables `EXPO_PUBLIC_*`. La app exige esta variable y falla de forma explicita si falta. Para web, `npx expo export --platform web`; una exportacion correcta no acredita el funcionamiento en Android/iPhone fisicos. Guia completa: `../docs/DEPLOY_BETA.md`.
+
+## Builds Android
+
+- Nombre visible: `DJ Requests`.
+- Identificador definitivo: `com.djrequests.app`. No cambiarlo después del primer build si se quiere actualizar la misma app en Google Play.
+- `preview`: APK instalable para pruebas internas.
+- `production`: AAB para Google Play.
+- Ambos perfiles usan `EXPO_PUBLIC_API_URL=https://dj-requests-api.onrender.com`; no contiene secretos.
+
+Los perfiles están preparados en `eas.json`, pero el proyecto no se ha vinculado a EAS ni se ha ejecutado un build remoto. Cuando se autorice:
+
+```cmd
+cd C:\Users\juand\dj-requests\mobile
+npx eas-cli@latest build --platform android --profile preview
+```
+
+Los recursos `assets/icon.png` (1024×1024), `assets/adaptive-icon.png` (1024×1024 transparente), `assets/splash.png` (1024×1024) y `assets/favicon.png` (48×48) se generaron desde `docs/brand/dj-requests-mark.svg` con fondo `#0B0D12`. El adaptive icon mantiene el logo dentro de la zona segura circular del 66 % de Android y ya no quedan placeholders de Expo.
+
+### Validación de SDK 58
+
+- `npx expo install --check`: dependencias alineadas.
+- `npx expo-doctor`: 20/20 comprobaciones.
+- TypeScript, lint y 18/18 pruebas: correctos.
+- Exports Android y web: correctos. El export Android valida el bundle Hermes, no genera un APK.
+- Assets de marca: icono, adaptive icon, splash y favicon generados desde el SVG real; revisados visualmente y con la zona segura del adaptive icon verificada.
+- Prebuild CNG temporal: `compileSdk 37`, `targetSdk 36`, `minSdk 24`, arquitectura nueva y empaquetado nativo no legado.
+- Permisos Android efectivos previstos: Internet y lectura/escritura de almacenamiento solo hasta API 32 para selección de fotos. Cámara, micrófono, overlay y vibración están bloqueados.
+- APK local no generado: el equipo tiene Android SDK/ADB, pero no un JDK disponible. La compatibilidad real de librerías con páginas de 16 KB requiere inspeccionar un APK/AAB compilado.
+
+`npm audit --omit=dev` conserva tres avisos moderados transitivos de `minimatch` en `@expo/fingerprint`. La corrección automática propuesta degrada Expo a SDK 52 y no debe aplicarse; no quedan avisos altos después de migrar Zod a 4.6.7.
 
 ## Requisitos previos
 
@@ -88,7 +117,7 @@ Debe responder con `"live"`.
 - Tras conectar o reconectar primero se suscribe y después sincroniza por HTTP. Eventos durante una carga provocan otra sincronización; ráfagas se agrupan durante 300 ms.
 - La sincronización conserva búsqueda, estado, "Solo destacadas" y todas las páginas cargadas. No recarga playlists; solo una alta refresca preferencias por género.
 - El canal no garantiza exactamente una vez ni recupera eventos perdidos. "Actualizar" y "Reintentar" permanecen disponibles.
-- Expo web fue compilado; la compatibilidad nativa se apoya en el cliente JavaScript sin módulos nativos, pero requiere prueba real pendiente en Android/iPhone.
+- Expo web y el bundle Android fueron compilados; el selector de fecha/hora usa un módulo nativo y requiere prueba real pendiente en Android/iPhone.
 
 ### 1. Registro
 1. Abrir la app en Expo Go
@@ -212,12 +241,17 @@ curl -X POST http://127.0.0.1:5000/api/auth/login -H "Content-Type: application/
 - [ ] Manejo de errores de red vs credenciales inválidas
 - [ ] Refresco de token en tiempo real
 - [ ] Conversión de zona horaria en el dispositivo
+- [ ] Selector nativo de fecha/hora en Android y iPhone
+- [ ] Selección y subida de foto con los permisos generados
+- [ ] Instalar un APK y comprobar arranque, páginas de 16 KB y todos los flujos contra la API pública
 
 **Verificado automáticamente:**
 - [x] Estructura de proyecto Expo + TypeScript + Expo Router
-- [x] TypeScript compilation (con excepciones esperadas de tipos nativos)
-- [x] Expo Doctor - 13/16 checks passed
-- [x] Dependencias instaladas y compatibles con Expo Go
+- [x] TypeScript sin excepciones esperadas
+- [x] Expo Doctor para SDK 58 (20/20)
+- [x] Dependencias alineadas con Expo SDK 58
+- [x] 18/18 pruebas automatizadas
+- [x] Export Android y web
 - [x] API client con refresh coordinado
 - [x] Almacenamiento seguro de tokens
 - [x] Todas las pantallas implementadas según DTOs del backend

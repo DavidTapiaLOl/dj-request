@@ -203,7 +203,7 @@ export default function CreateScreen() {
     });
 
     if (!validated.success) {
-      for (const err of validated.error.errors) {
+      for (const err of validated.error.issues) {
         const path = err.path[0] as keyof {
           name: string;
           startsAt: string;

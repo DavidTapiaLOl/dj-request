@@ -40,7 +40,6 @@ export interface AppButtonProps {
 
 type WebViewStyle = ViewStyle & {
   boxShadow?: string;
-  outlineStyle?: "none";
 };
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -121,7 +120,7 @@ export function AppButton({
     Platform.OS === "web" && isNeon
       ? {
           boxShadow: isBlocked ? "none" : neonShadow,
-          outlineStyle: "none",
+          outlineWidth: 0,
         }
       : null;
 
